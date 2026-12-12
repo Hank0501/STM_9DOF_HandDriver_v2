@@ -178,35 +178,30 @@
         <Ww>
           <count>5</count>
           <WinNumber>1</WinNumber>
-          <ItemText>middle_sys</ItemText>
+          <ItemText>thumb_sys</ItemText>
         </Ww>
         <Ww>
           <count>6</count>
           <WinNumber>1</WinNumber>
-          <ItemText>thumb_sys</ItemText>
+          <ItemText>middle_sys</ItemText>
         </Ww>
         <Ww>
           <count>7</count>
           <WinNumber>1</WinNumber>
-          <ItemText>middle_sys</ItemText>
+          <ItemText>hand_error_code</ItemText>
         </Ww>
         <Ww>
           <count>8</count>
           <WinNumber>1</WinNumber>
-          <ItemText>hand_error_code</ItemText>
+          <ItemText>time_pass,0x0A</ItemText>
         </Ww>
         <Ww>
           <count>9</count>
           <WinNumber>1</WinNumber>
-          <ItemText>time_pass,0x0A</ItemText>
-        </Ww>
-        <Ww>
-          <count>10</count>
-          <WinNumber>1</WinNumber>
           <ItemText>index_sys</ItemText>
         </Ww>
         <Ww>
-          <count>11</count>
+          <count>10</count>
           <WinNumber>1</WinNumber>
           <ItemText>can_tx_queue,0x0A</ItemText>
         </Ww>

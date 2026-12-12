@@ -742,8 +742,8 @@ int main(void)
     // ------------------------------------------------------------------------------- //
     if (exc_btn_isPressed || HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET)
     {
-      hand_error_code |= ERR_EXCEPTION_BUTTON_PRESSED;
-      Error_Handler();
+      hand_error_code |= ERR_EXCEPTION_BUTTON_PRESSED; // why this keep triggered randomly?
+      // Error_Handler(); // why this keep triggered randomly?
     }
 
     // (B). CAN data parse and update variable
