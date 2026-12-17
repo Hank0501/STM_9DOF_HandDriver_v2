@@ -1,0 +1,28 @@
+# Keil build directories
+/MDK-ARM/Hand_driver_v2/
+/MDK-ARM/Objects/
+/MDK-ARM/Listings/
+
+# Keil user settings and backups
+*.uvguix.*
+*.uvgui.*
+*.uvprojx.bak
+*.uvoptx.bak
+
+# Compiler and linker intermediates
+*.o
+*.d
+*.crf
+*.dep
+*.lnp
+*.iex
+*.build_log.htm
+
+# Temporary and OS files
+*.bak
+*.tmp
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+.DS_Store
