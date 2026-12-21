@@ -22,7 +22,7 @@
                 "UNICODE",
                 "_UNICODE",
                 "USE_HAL_DRIVER",
-                "STM32F407xx",
+                "STM32F407xx"
             ],
             "intelliSenseMode": "gcc-arm",
             
