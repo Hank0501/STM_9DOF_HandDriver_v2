@@ -7,18 +7,18 @@
 #define RPM_2_RADS 0.10471976f
 
 // Compute desired contact force projected to the column space of hand jacobian+
-// J_H has dimension of (4 * 3) for each finger
-// Note that this function only suits for the case where contact force num > joint num
-// and hand jacobian is full rank
-void computeProjF_4x3_FR(const Finger *finger, FingerController *controller, float *force_input)
+// Keep the legacy function name. CAN can select up to six wrench components.
+bool computeProjF_4x3_FR(const Finger *finger, FingerController *controller, float *force_input)
 {
     int i, j, k;
     float JTJ[3][3] = {0};
     float invJTJ[3][3];
-    float pinvJ[3][4];
-    float projMat[4][4];
+    float pinvJ[3][6];
+    float projMat[6][6];
 
-    // Assume the finger.joint_num is equal to 3 and controller->contact_f_num is equal to 4
+    if (finger->joint_num != 3 || finger->sensors.contact_f_num < 3 ||
+        finger->sensors.contact_f_num > 6)
+        return false;
 
     /* JTJ = J^T * J  (joint_num x joint_num) */
     for (i = 0; i < finger->joint_num; i++)
@@ -41,9 +41,11 @@ void computeProjF_4x3_FR(const Finger *finger, FingerController *controller, flo
         JTJ[0][2] * (JTJ[1][0] * JTJ[2][1] - JTJ[1][1] * JTJ[2][0]);
 
     /* note：be careful that det approaches to 0  */
-    float invDet;
-    if (det != 0.0f)
-        invDet = 1.0 / det;
+    if (!(det > 0.0f) || !isfinite(det))
+        return false;
+    float invDet = 1.0f / det;
+    if (!isfinite(invDet))
+        return false;
 
     invJTJ[0][0] = (JTJ[1][1] * JTJ[2][2] - JTJ[1][2] * JTJ[2][1]) * invDet;
     invJTJ[0][1] = -(JTJ[0][1] * JTJ[2][2] - JTJ[0][2] * JTJ[2][1]) * invDet;
@@ -91,6 +93,7 @@ void computeProjF_4x3_FR(const Finger *finger, FingerController *controller, flo
             // controller->f_cmd_proj[i] += projMat[i][j] * controller->f_cmd_org[j];
             controller->f_cmd_proj[i] += projMat[i][j] * force_input[j];
     }
+    return true;
 }
 
 // Open loop control

@@ -163,7 +163,7 @@ typedef struct FingerController
 */
 // Function prototypes
 // ==================================================================================================================== //
-void computeProjF_4x3_FR(const Finger *finger, FingerController *controller, float *force_input);
+bool computeProjF_4x3_FR(const Finger *finger, FingerController *controller, float *force_input);
 
 void fingerForceCtrl_Open(const Finger *finger, FingerController *controller);
 

@@ -31,6 +31,7 @@
 #include <string.h>
 #include "stdbool.h"
 #include "my_dynamixel.h"
+#include "hand_control.h"
 #include "my_finger.h"
 #include "finger_control.h"
 #include "finger_config_08hand.h"
@@ -42,9 +43,9 @@
 /* USER CODE BEGIN PTD */
 typedef struct StateResp
 {
-  bool resp_switch;
+  volatile bool resp_switch;
   float freq;
-  int counter;
+  volatile int counter;
 } StateResp;
 
 typedef struct FingerSystem
@@ -71,7 +72,7 @@ typedef struct FingerSystem
 #define THUMB_JOINT_NUM 3
 #define INDEX_JOINT_NUM 3
 #define MIDDLE_JOINT_NUM 3
-#define TOTAL_SERVO_NUM THUMB_JOINT_NUM + INDEX_JOINT_NUM + MIDDLE_JOINT_NUM
+#define TOTAL_SERVO_NUM (THUMB_JOINT_NUM + INDEX_JOINT_NUM + MIDDLE_JOINT_NUM)
 
 #define SERVO_ID_THUMB_TMC 1
 #define SERVO_ID_THUMB_PIP 2
@@ -91,7 +92,7 @@ typedef struct FingerSystem
 #define SERVO_KT_C2_POS 4.086f  // Positive current offset, in mA
 #define SERVO_KT_C2_NEG -2.035f // Negative current offset, in mA
 
-#define CONTROL_PERIOD 1.7f       // in ms
+#define CONTROL_PERIOD (HAND_PERIOD_US / 1000.0f) // ms
 #define STATE_COUNTER_PERIOD 0.5f // in ms
 
 #define ESO_OMEGA0 20.0f
@@ -103,6 +104,11 @@ typedef struct FingerSystem
 #define ERR_CAN_RX_QUEUE_FULL 0x04        // 0000 0000 0000 0100
 #define ERR_SERVO_RX_FAIL 0x10            // 0000 0000 0001 0000
 #define ERR_SERVO_SHUTDOWN 0x20           // 0000 0000 0010 0000
+#define ERR_CONTROL_DEADLINE 0x40
+#define ERR_CAN_START 0x80
+#define CAN_RX_BUDGET 4u
+#define CAN_TX_BUDGET 3u
+#define HAND_TRY_FAST_SYNC_READ true
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -113,7 +119,7 @@ typedef struct FingerSystem
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-volatile FingerSystem thumb_sys = {
+FingerSystem thumb_sys = {
     .finger.joint_num = THUMB_JOINT_NUM,
     .finger.homing_offset = {THUMB_HOMING_OFFSET_TMC, THUMB_HOMING_OFFSET_PIP, THUMB_HOMING_OFFSET_IP, 0.0f, 0.0f},
     .finger.joint_min_ang = {THUMB_TMC_MIN, THUMB_PIP_MIN, THUMB_IP_MIN},
@@ -150,7 +156,7 @@ volatile FingerSystem thumb_sys = {
     .finger.vel_filter_alpha = {VEL_LPF_ALPHA, VEL_LPF_ALPHA, VEL_LPF_ALPHA, 0, 0},
 };
 
-volatile FingerSystem index_sys = {
+FingerSystem index_sys = {
     .finger.joint_num = INDEX_JOINT_NUM,
     .finger.homing_offset = {INDEX_HOMING_OFFSET_MCP, INDEX_HOMING_OFFSET_PIP, INDEX_HOMING_OFFSET_DIP, 0.0f, 0.0f},
     .finger.joint_min_ang = {INDEX_MCP_MIN, INDEX_PIP_MIN, INDEX_DIP_MIN},
@@ -187,7 +193,7 @@ volatile FingerSystem index_sys = {
     .finger.vel_filter_alpha = {VEL_LPF_ALPHA, VEL_LPF_ALPHA, VEL_LPF_ALPHA, 0, 0},
 };
 
-volatile FingerSystem middle_sys = {
+FingerSystem middle_sys = {
     .finger.joint_num = MIDDLE_JOINT_NUM,
     .finger.homing_offset = {MIDDLE_HOMING_OFFSET_MCP, MIDDLE_HOMING_OFFSET_PIP, MIDDLE_HOMING_OFFSET_DIP, 0.0f, 0.0f},
     .finger.joint_min_ang = {MIDDLE_MCP_MIN, MIDDLE_PIP_MIN, MIDDLE_DIP_MIN},
@@ -227,9 +233,11 @@ volatile FingerSystem middle_sys = {
 int thumb_idx = 0;
 int index_idx = 1;
 int middle_idx = 2;
-volatile FingerSystem *finger_ptr_list[FINGER_NUM] = {&thumb_sys, &index_sys, &middle_sys};
+FingerSystem *finger_ptr_list[FINGER_NUM] = {&thumb_sys, &index_sys, &middle_sys};
 
 // Variables related to servo communication
+static DXL_Bus dxl;
+static HandControl hand = {.bus = &dxl};
 volatile ServoXM4340 myServoList[TOTAL_SERVO_NUM];
 float goal_current_list[TOTAL_SERVO_NUM];
 float cur_ang_list[TOTAL_SERVO_NUM];
@@ -239,8 +247,8 @@ float goal_position_list[TOTAL_SERVO_NUM];
 
 // CAN communication
 // --------------------------------------------------------- //
-volatile CAN_Queue can_rx_queue; // CAN receive FIFO buffer
-volatile CAN_Queue can_tx_queue; // CAN transmit FIFO buffer
+CAN_Queue can_rx_queue; // ISR producer, foreground consumer
+CAN_Queue can_tx_queue; // foreground only
 
 // Others
 // --------------------------------------------------------- //
@@ -248,8 +256,7 @@ bool controller_isEnabled = false;
 uint16_t hand_error_code;
 float g_palm[3];                         // gravity vector in the palm frame, updated from upper level, in  m/s^2
 volatile bool exc_btn_isPressed = false; // exception error button flag, set to true when the button is pressed
-volatile bool controlFlag = false;       // control loop flag, set to true when the timer interrupt occurs
-volatile int time_pass;
+volatile int time_pass; // legacy 100 us ticks, including scheduling latency
 
 uint8_t rxData[8];
 /* USER CODE END PV */
@@ -260,8 +267,10 @@ void SystemClock_Config(void);
 
 void fingerEndPointFK(Finger *finger, int finger_idx, float end_point[3]);
 void computeGoalCurrent(const Finger *finger, FingerController *controller);
-bool getServoFeedback_thumb(void);
-bool getServoFeedback(void);
+static uint32_t Hand_NowUs(void);
+static void Hand_Halt(void);
+static void Hand_ApplyFeedback(const DXL_FeedbackFrame *frame, bool seed);
+static void Hand_Compute(const DXL_FeedbackFrame *frame, float *goals);
 void CAN_Parsing_PingReq(CAN_Frame *frame);
 void CAN_Parsing_FgrMode(CAN_Frame *frame);
 void CAN_Parsing_FgrModeTrig(CAN_Frame *frame);
@@ -289,7 +298,6 @@ void CAN_TxheaderSetup(CAN_TxHeaderTypeDef *Txheader,
 void CAN1_FilterInit(uint32_t FilterBank, uint32_t FilterMode, uint32_t FilterScale,
                      uint32_t FilterIdHigh, uint32_t FilterIdLow, uint32_t MaskIdHigh, uint32_t MaskIdLow,
                      uint32_t FilterFIFOAssignment, uint32_t FilterActivation);
-uint16_t servoException(ServoXM4340 *servo, int max_rx_err_ctr);
 
 /* USER CODE END PFP */
 
@@ -335,6 +343,9 @@ int main(void)
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
 
+  if (HAL_TIM_Base_Start(&htim2) != HAL_OK)
+    Error_Handler();
+
   // Servo initialization
   // ------------------------------------------------------ //
   DXL_InitServo(&myServoList[0], SERVO_ID_THUMB_TMC, &huart6, GPIOD, GPIO_PIN_15);
@@ -346,36 +357,13 @@ int main(void)
   DXL_InitServo(&myServoList[6], SERVO_ID_MIDDLE_MCP, &huart6, GPIOD, GPIO_PIN_15);
   DXL_InitServo(&myServoList[7], SERVO_ID_MIDDLE_PIP, &huart6, GPIOD, GPIO_PIN_15);
   DXL_InitServo(&myServoList[8], SERVO_ID_MIDDLE_DIP, &huart6, GPIOD, GPIO_PIN_15);
-  for (int i = 0; i < TOTAL_SERVO_NUM; i++)
-  {
-    getServo_BaudRate(&myServoList[i], 10);
+  DXL_Result attach = DXL_AttachBus(&dxl, myServoList, TOTAL_SERVO_NUM, Hand_NowUs);
+  if (attach != DXL_OK)
+    Hand_Fail(&hand, HAND_INIT, attach);
+  if (attach != DXL_OK || !Hand_Prepare(&hand, HAND_TRY_FAST_SYNC_READ))
+    Hand_Halt();
 
-    // Set Operating Mode to Current Control Mode
-    setServo_OperatingMode(&myServoList[i], Current_CtrlMode, 10);
-    // setServo_CurrentLimit(&myServoList[i], 1193.0f * DXL_CUR_RESOLUTION);
-    getServo_CurrentLimit(&myServoList[i], 10);
-
-    setServo_ReturnDelayTime(&myServoList[i], 0, 10);
-    getServo_ReturnDelayTime(&myServoList[i], 10);
-  }
-  // setServo_OperatingMode(&myServoList[0], CurrentBased_POS_CtrlMode, 10);
-  // setServo_OperatingMode(&myServoList[1], CurrentBased_POS_CtrlMode, 10);
-  // setServo_OperatingMode(&myServoList[2], CurrentBased_POS_CtrlMode, 10);
-
-  // Finger initialization
-  // ------------------------------------------------------ //
-  getServoFeedback(); // Update cur_q, cur_q_dot, cur_current of servo
-  // default gravity vector in the palm frame, will be updated from upper level
-
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-    {
-      finger_ptr_list[i]->finger.cur_q_dot[j] = 0.0f;
-      finger_ptr_list[i]->finger.cur_q_dot_raw[j] = 0.0f;
-      finger_ptr_list[i]->finger.prev_q_dot_raw[j] = 0.0f;
-    }
-  }
+  Hand_ApplyFeedback(&hand.frame, true);
   g_palm[0] = 0.0f;
   g_palm[1] = 0.0f;
   g_palm[2] = 0.0f;
@@ -684,50 +672,32 @@ int main(void)
   // ------------------------------------------------------ //
   HAL_Delay(500);
 
-  // Start the timers
-  HAL_TIM_Base_Start_IT(&htim6); // control timer, 1 MHz, 250 Hz ISR
-  HAL_TIM_Base_Start_IT(&htim7); // repeat count timer, 1 MHz counting, 2 kHz ISR
-  HAL_TIM_Base_Start(&htim13);   // time measurement timer, 10 kHz counting
-
-  // Enable Can Interrupt
-  HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
-  HAL_CAN_Start(&hcan1);
-
-  // Enable Torque
-  for (int i = 0; i < TOTAL_SERVO_NUM; i++)
-  {
-    setServo_TorqueENA(&myServoList[i], TORQUE_ENABLE, 10);
-  }
-
+  if (!Hand_Enable(&hand))
+    Hand_Halt();
   HAL_Delay(100);
 
-  // while (1)
-  // {
-  //   // CAN_Frame response_frame = {};
-  //   // response_frame.id = CANID_RESP_ERROR_CHECK; // Set the response ID
-  //   // response_frame.dlc = 8;                     // Set the data length
-  //   // response_frame.data[0] = 10;                // Set a specific byte to indicate successful connection
+  // Reseed position, observer and velocity history after the startup delays.
+  if (!Hand_FirstFrame(&hand))
+    Hand_Halt();
+  Hand_ApplyFeedback(&hand.frame, true);
 
-  //   // if (!CAN_Queue_Push(&can_tx_queue, &response_frame))
-  //   // {
-  //   // }
+  if (HAL_CAN_Start(&hcan1) != HAL_OK ||
+      HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING) != HAL_OK)
+  {
+    Hand_Fail(&hand, HAND_CAN_START, DXL_OK);
+    Hand_Halt();
+  }
+  if (HAL_TIM_Base_Start_IT(&htim7) != HAL_OK ||
+      HAL_TIM_Base_Start(&htim13) != HAL_OK ||
+      __HAL_TIM_GET_AUTORELOAD(&htim6) + 1u != HAND_PERIOD_US)
+    Hand_Halt();
 
-  //   // CAN_TxHeaderTypeDef TxHeader;
-  //   // uint32_t TxMailbox;
-  //   // CAN_Frame tx_frame;
-  //   // if (CAN_Queue_Pop(&can_tx_queue, &tx_frame))
-  //   // {
-  //   //   CAN_TxheaderSetup(&TxHeader, tx_frame.id, 0, CAN_ID_STD, CAN_RTR_DATA, tx_frame.dlc, DISABLE);
-  //   //   HAL_CAN_AddTxMessage(&hcan1, &TxHeader, tx_frame.data, &TxMailbox);
-  //   // }
-
-  //   // if (HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) > 0)
-  //   // {
-  //   //   CAN_RxHeaderTypeDef rxHeader;
-  //   //   HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &rxHeader, rxData);
-  //   // }
-  //   // HAL_Delay(100);
-  // }
+  // Discard the init update event. Start the periodic schedule only now.
+  __HAL_TIM_SET_COUNTER(&htim6, 0);
+  __HAL_TIM_CLEAR_FLAG(&htim6, TIM_FLAG_UPDATE);
+  hand.scheduledUs = Hand_NowUs();
+  if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
+    Hand_Halt();
 
   /* USER CODE END 2 */
 
@@ -739,18 +709,25 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-    // (A). Exception Error Button Pressed
-    // ------------------------------------------------------------------------------- //
+    if (Hand_CheckFault(&hand))
+      Hand_Halt();
+
+    // Retain the existing button status indication (the input is noisy).
     if (exc_btn_isPressed || HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET)
+      hand_error_code |= ERR_EXCEPTION_BUTTON_PRESSED;
+
+    if (hand.sequence != hand.consumed)
     {
-      hand_error_code |= ERR_EXCEPTION_BUTTON_PRESSED; // why this keep triggered randomly?
-      // Error_Handler(); // why this keep triggered randomly?
+      if (!Hand_Step(&hand, goal_current_list, Hand_Compute))
+        Hand_Halt();
+      time_pass = (int)(hand.elapsedUs / 100u);
+      continue;
     }
 
-    // (B). CAN data parse and update variable
-    // ------------------------------------------------------------------------------- //
+    // Service bounded CAN work and yield to a tick between messages.
     CAN_Frame rx_frame;
-    while (CAN_Queue_Pop(&can_rx_queue, &rx_frame))
+    for (unsigned n = 0; n < CAN_RX_BUDGET && hand.sequence == hand.consumed &&
+         !Hand_CheckFault(&hand) && CAN_Queue_Pop(&can_rx_queue, &rx_frame); ++n)
     {
       // Parse CAN frame and update variables
       switch (rx_frame.id)
@@ -807,175 +784,27 @@ int main(void)
         break;
       }
     }
-
-    // check state resp
+    if (hand.sequence != hand.consumed || Hand_CheckFault(&hand))
+      continue;
     CAN_AddRespMsg_FgrState();
+    if (hand.sequence != hand.consumed || Hand_CheckFault(&hand))
+      continue;
     CAN_AddRespMsg_JntState();
+    if (hand.sequence != hand.consumed || Hand_CheckFault(&hand))
+      continue;
     CAN_AddRespMsg_TfPSensState();
 
-    while (HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0 && !CAN_Queue_IsEmpty(&can_tx_queue))
+    for (unsigned n = 0; n < CAN_TX_BUDGET && hand.sequence == hand.consumed &&
+         !Hand_CheckFault(&hand) && HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0; ++n)
     {
       CAN_TxHeaderTypeDef TxHeader;
       uint32_t TxMailbox;
       CAN_Frame tx_frame;
-      if (CAN_Queue_Pop(&can_tx_queue, &tx_frame))
-      {
-        CAN_TxheaderSetup(&TxHeader, tx_frame.id, 0, CAN_ID_STD, CAN_RTR_DATA, tx_frame.dlc, DISABLE);
-        HAL_CAN_AddTxMessage(&hcan1, &TxHeader, tx_frame.data, &TxMailbox);
-      }
-    }
-
-    // (C). Control Loop
-    // ------------------------------------------------------------------------------- //
-    if (controlFlag)
-    {
-      // (c1). Start time measurement
-      // ------------------------------------------------ //
-      int time_start;
-      time_start = __HAL_TIM_GET_COUNTER(&htim13);
-
-      // (c2). Update servo and joint information
-      // ------------------------------------------------ //
-      // Update cur_q, cur_q_dot, cur_current of servo
-      // if (!getServoFeedback_thumb())
-      if (!getServoFeedback())
-      {
-        for (int i = 0; i < TOTAL_SERVO_NUM; i++)
-        {
-          hand_error_code |= servoException(&myServoList[i], 10);
-          if (hand_error_code != 0)
-            Error_Handler();
-        }
-      }
-      // (c3). Limitation Check
-      // ------------------------------------------------ //
-
-      // (c4). Update g_base of each finger
-      // ------------------------------------------------ //
-      for (int i = 0; i < FINGER_NUM; i++)
-        updateFingerGravity(&finger_ptr_list[i]->finger, g_palm);
-
-      // (c5). Update dynamics of each finger
-      // ------------------------------------------------ //
-      for (int i = 0; i < FINGER_NUM; i++)
-      {
-        updateFingerDynamics(&finger_ptr_list[i]->finger);
-      }
-
-      // (c6). Finger level controller.
-      //       Controller computes the desired torque of joint.
-      // ------------------------------------------------ //
-      // finger_ptr_list[0]->controller.D_d[0] = param_d1;
-      // finger_ptr_list[0]->controller.D_d[1] = param_d2;
-      // finger_ptr_list[0]->controller.D_d[2] = param_d3;
-
-      // finger_ptr_list[0]->controller.K_d[0] = param_k1;
-      // finger_ptr_list[0]->controller.K_d[1] = param_k2;
-      // finger_ptr_list[0]->controller.K_d[2] = param_k3;
-      for (int i = 0; i < FINGER_NUM; i++)
-      {
-        if (finger_ptr_list[i]->controller.control_mode == FINGER_POS_CTRL)
-        {
-          for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-          {
-            jointCmdGeneration(&finger_ptr_list[i]->controller.traj_intp[j], finger_ptr_list[i]->controller.control_period);
-            if (finger_ptr_list[i]->controller.traj_intp[j].traj_progress < 0.9999f &&
-                finger_ptr_list[i]->controller.traj_intp[j].traj_progress > 0.01f &&
-                finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled == false)
-            {
-              finger_ptr_list[i]->controller.warning_code[j] |= WARNING_TRAJ_ABORTED;
-            }
-          }
-
-          fingerEndPointFK(&finger_ptr_list[i]->finger, i, finger_ptr_list[i]->controller.p_cmd);
-          jointAngController_InvDym(&finger_ptr_list[i]->finger, &finger_ptr_list[i]->controller);
-        }
-        else if (finger_ptr_list[i]->controller.control_mode == FINGER_FORCE_CTRL)
-        {
-          FingerController *ctrl = &finger_ptr_list[i]->controller;
-          // ????? f_cmd_org ???
-          ForceRamp_Update(&ctrl->f_ramp_force,
-                           &ctrl->f_cmd_org[0],
-                           ctrl->force_ramp_rate,
-                           ctrl->control_period,
-                           ctrl->contact_f_num_force);
-
-          // ?????? f_cmd_org ???
-          ForceRamp_Update(&ctrl->f_ramp_torque,
-                           &ctrl->f_cmd_org[ctrl->contact_f_num_force],
-                           ctrl->torque_ramp_rate,
-                           ctrl->control_period,
-                           ctrl->contact_f_num_torque);
-
-          float force_cmd[6] = {};
-          for (int j = 0; j < ctrl->contact_f_num_force; j++)
-            force_cmd[j] = ctrl->f_ramp_force.f_cmd[j];
-          for (int j = 0; j < ctrl->contact_f_num_torque; j++)
-            force_cmd[ctrl->contact_f_num_force + j] = ctrl->f_ramp_torque.f_cmd[j];
-
-          computeProjF_4x3_FR(&finger_ptr_list[i]->finger, ctrl, force_cmd);
-          fingerForceCtrl_Open(&finger_ptr_list[i]->finger, ctrl);
-        }
-        else if (finger_ptr_list[i]->controller.control_mode == FINGER_IDLE)
-        {
-          for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-          {
-            finger_ptr_list[i]->controller.tau_d[j] = 0.0f;
-          }
-          // thumb_sys.controller.traj_intp[0].q_cmd = 0.0f;
-          // thumb_sys.controller.traj_intp[1].q_cmd = 0.0f;
-          // thumb_sys.controller.traj_intp[2].q_cmd = 0.0f;
-        }
-      }
-
-      // (c7). Compute goal_current from torque command
-      // ------------------------------------------------ //
-      // finger_ptr_list[1]->controller.tau_d[0] = 0.0f;
-      // finger_ptr_list[1]->controller.tau_d[1] = 0.0f;
-      // finger_ptr_list[1]->controller.tau_d[2] = 0.0f;
-
-      // finger_ptr_list[2]->controller.tau_d[0] = 0.0f;
-      // finger_ptr_list[2]->controller.tau_d[1] = 0.0f;
-      // finger_ptr_list[2]->controller.tau_d[2] = 0.0f;
-
-      // finger_ptr_list[0]->controller.tau_d[0] = 0.0f;
-      // finger_ptr_list[0]->controller.tau_d[1] = 0.0f;
-      // finger_ptr_list[0]->controller.tau_d[2] = 0.0f;
-      for (int i = 0; i < FINGER_NUM; i++)
-      {
-        computeGoalCurrent(&finger_ptr_list[i]->finger, &finger_ptr_list[i]->controller);
-      }
-      // finger_ptr_list[0]->controller.goal_current[0] = 100.0f;
-      // finger_ptr_list[0]->controller.goal_current[1] = 81.0f;
-      // finger_ptr_list[0]->controller.goal_current[2] = 17.0f;
-      // thumb_sys.controller.goal_current[0] = fabsf(thumb_sys.controller.goal_current[0]) > 25.0f ? thumb_sys.controller.goal_current[0] : 0.0f;
-
-      // (c8). Get goal_current_list and send to the servo
-      // ------------------------------------------------ //
-      for (int i = 0; i < THUMB_JOINT_NUM; i++)
-        goal_current_list[0 + i] = thumb_sys.controller.goal_current[i];
-      for (int i = 0; i < INDEX_JOINT_NUM; i++)
-        goal_current_list[THUMB_JOINT_NUM + i] = index_sys.controller.goal_current[i];
-      for (int i = 0; i < MIDDLE_JOINT_NUM; i++)
-        goal_current_list[THUMB_JOINT_NUM + INDEX_JOINT_NUM + i] = middle_sys.controller.goal_current[i];
-
-      // setServo_Position_PGain(&myServoList[0], p_param, 1);
-      // setServo_Position_DGain(&myServoList[0], d_param, 1);
-      // getServo_Position_PGain(&myServoList[0], 1);
-      // getServo_Position_DGain(&myServoList[0], 1);
-
-      // goal_position_list[0] = thumb_sys.controller.traj_intp[0].q_cmd * RAD_2_DEG + thumb_sys.finger.homing_offset[0];
-      // goal_position_list[1] = thumb_sys.controller.traj_intp[1].q_cmd * RAD_2_DEG + thumb_sys.finger.homing_offset[1];
-      // goal_position_list[2] = thumb_sys.controller.traj_intp[2].q_cmd * RAD_2_DEG + thumb_sys.finger.homing_offset[2];
-      // syncWrite_GoalPosition(myServoList, 1, goal_position_list);
-      // syncWrite_GoalCurrent(myServoList, 3, goal_current_list);
-      syncWrite_GoalCurrent(myServoList, TOTAL_SERVO_NUM, goal_current_list);
-
-      // (c9). End of control loop
-      // ------------------------------------------------ //
-      controlFlag = false;
-      time_pass = __HAL_TIM_GET_COUNTER(&htim13) - time_start;
-      __HAL_TIM_SET_COUNTER(&htim13, 0);
+      if (!CAN_Queue_Pop(&can_tx_queue, &tx_frame))
+        break;
+      CAN_TxheaderSetup(&TxHeader, tx_frame.id, 0, CAN_ID_STD, CAN_RTR_DATA, tx_frame.dlc, DISABLE);
+      if (HAL_CAN_AddTxMessage(&hcan1, &TxHeader, tx_frame.data, &TxMailbox) != HAL_OK)
+        Hand_Fail(&hand, HAND_CAN_TX, DXL_OK);
     }
   }
   /* USER CODE END 3 */
@@ -1082,12 +911,9 @@ void computeGoalCurrent(const Finger *finger, FingerController *controller)
 {
   for (int i = 0; i < finger->joint_num; i++)
   {
-    float cur_q_dot = finger->cur_q_dot[i];
     float tau_d = controller->tau_d[i];
-    float tau_g = finger->tau_grav[i];
     float ctrl_goal_current = tau_d * SERVO_KT_C1;
-    float grav_goal_current = tau_g * SERVO_KT_C1;
-    float total_goal_current = controller->goal_current[i]; // 維�?��?�次???
+    float total_goal_current;
 
     // if (fabsf(tau_d) < 0.0002f && cur_q_dot == 0.0f)
     //   goal_current = tau_d * SERVO_KT_C1; // in mA
@@ -1175,146 +1001,174 @@ void computeGoalCurrent(const Finger *finger, FingerController *controller)
   }
 }
 
-// Get joint states from DYNAMIXEL motors
-// ---------------------------------------------------------- //
-bool getServoFeedback_thumb(void)
+static uint32_t Hand_NowUs(void)
 {
-  // Get joint angle
-  if (syncRead_PresentPosition(myServoList, 3, cur_ang_list, 5))
-  {
-    for (int i = 0; i < THUMB_JOINT_NUM; i++)
-      thumb_sys.finger.cur_q[i] = (cur_ang_list[i] - thumb_sys.finger.homing_offset[i]) * DEG_2_RAD;
-  }
-  else
-  {
-    return false;
-  }
-
-  // Get joint angular velocity
-  if (syncRead_PresentVelocity(myServoList, 3, cur_vel_list, 5))
-  {
-    for (int i = 0; i < THUMB_JOINT_NUM; i++)
-      thumb_sys.finger.cur_q_dot[i] = cur_vel_list[i] * RPM_2_RADS;
-  }
-  else
-  {
-    return false;
-  }
-
-  //  Get servo current of the joint
-  if (syncRead_PresentCurrent(myServoList, 3, cur_current_list, 5))
-  {
-    for (int i = 0; i < THUMB_JOINT_NUM; i++)
-      thumb_sys.finger.cur_current[i] = cur_current_list[i];
-  }
-  else
-  {
-    return false;
-  }
-
-  return true;
+  return __HAL_TIM_GET_COUNTER(&htim2);
 }
 
-bool getServoFeedback(void)
+/* Outside the real-time cycle only. Let pending DMA aborts complete, then
+ * observe the RX line for a full quiet interval before clearing quarantine. */
+static bool Hand_BusQuiet(void)
 {
-  // Get joint angle
-  if (syncRead_PresentPosition(myServoList, TOTAL_SERVO_NUM, cur_ang_list, 1))
+  const uint32_t start = Hand_NowUs();
+  uint32_t lastActivity = start;
+  while (Hand_NowUs() - start < 15000u)
   {
-    for (int i = 0; i < THUMB_JOINT_NUM; i++)
-      thumb_sys.finger.cur_q[i] = (cur_ang_list[i] - thumb_sys.finger.homing_offset[i]) * DEG_2_RAD;
-    for (int i = 0; i < INDEX_JOINT_NUM; i++)
-      index_sys.finger.cur_q[i] = (cur_ang_list[THUMB_JOINT_NUM + i] - index_sys.finger.homing_offset[i]) * DEG_2_RAD;
-    for (int i = 0; i < MIDDLE_JOINT_NUM; i++)
-      middle_sys.finger.cur_q[i] = (cur_ang_list[THUMB_JOINT_NUM + INDEX_JOINT_NUM + i] - middle_sys.finger.homing_offset[i]) * DEG_2_RAD;
+    if (dxl.stopping || huart6.RxState != HAL_UART_STATE_READY ||
+        huart6.gState != HAL_UART_STATE_READY ||
+        (huart6.hdmarx->Instance->CR & DMA_SxCR_EN) ||
+        (huart6.hdmatx->Instance->CR & DMA_SxCR_EN))
+    {
+      lastActivity = Hand_NowUs();
+      continue;
+    }
+    uint32_t sr = huart6.Instance->SR;
+    if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE))
+    {
+      (void)huart6.Instance->DR;
+      lastActivity = Hand_NowUs();
+    }
+    else if ((sr & USART_SR_TC) && Hand_NowUs() - lastActivity >= 6000u)
+      return true;
   }
+  return false;
+}
+
+/* Called only from the foreground. Preserve the first fault before the stop
+ * transactions overwrite the bus diagnostics. Restart requires a reset. */
+static void Hand_Halt(void)
+{
+  __HAL_TIM_DISABLE_IT(&htim6, TIM_IT_UPDATE);
+  __HAL_TIM_DISABLE_IT(&htim7, TIM_IT_UPDATE);
+  (void)HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
+  if (hand.fault == HAND_OK)
+    Hand_Fail(&hand, HAND_INIT, DXL_ERR_INVALID_PARAM);
+  if (hand.fault == HAND_CAN_RX)
+    hand_error_code |= ERR_CAN_RX_QUEUE_FULL;
+  else if (hand.fault == HAND_CAN_TX)
+    hand_error_code |= ERR_CAN_TX_QUEUE_FULL;
+  else if (hand.fault == HAND_CAN_START)
+    hand_error_code |= ERR_CAN_START;
+  else if (hand.result == DXL_ERR_HW_ALERT)
+    hand_error_code |= ERR_SERVO_SHUTDOWN;
+  else if (hand.result == DXL_ERR_DEADLINE || hand.fault == HAND_SCHEDULE)
+    hand_error_code |= ERR_CONTROL_DEADLINE;
   else
+    hand_error_code |= ERR_SERVO_RX_FAIL;
+
+  Hand_StopTorque(&hand, Hand_BusQuiet);
+  Error_Handler();
+}
+
+static void Hand_ApplyFeedback(const DXL_FeedbackFrame *frame, bool seed)
+{
+  int axis = 0;
+  for (int i = 0; i < FINGER_NUM; ++i)
   {
-    return false;
-  }
-
-  // // Get joint angular velocity using PresentVelocity of DYNAMIXEL Motor
-  // if (syncRead_PresentVelocity(myServoList, TOTAL_SERVO_NUM, cur_vel_list, 5))
-  // {
-  //   for (int i = 0; i < THUMB_JOINT_NUM; i++)
-  //     thumb_sys.finger.cur_q_dot[i] = cur_vel_list[i] * RPM_2_RADS;
-  //   for (int i = 0; i < INDEX_JOINT_NUM; i++)
-  //     index_sys.finger.cur_q_dot[i] = cur_vel_list[THUMB_JOINT_NUM + i] * RPM_2_RADS;
-  //   for (int i = 0; i < MIDDLE_JOINT_NUM; i++)
-  //     middle_sys.finger.cur_q_dot[i] = cur_vel_list[THUMB_JOINT_NUM + INDEX_JOINT_NUM + i] * RPM_2_RADS;
-  // }
-  // else
-  // {
-  //   return false;
-  // }
-
-  ///////////////////////////////////////////////
-
-  // Get joint angular velocity (finite difference + Tustin-type low-pass filter)
-  {
-
-    for (int i = 0; i < THUMB_JOINT_NUM; i++)
+    FingerSystem *sys = finger_ptr_list[i];
+    for (int j = 0; j < sys->finger.joint_num; ++j, ++axis)
     {
-      float period = thumb_sys.controller.control_period;
-      float raw_vel = period != 0.0 ? (thumb_sys.finger.cur_q[i] - thumb_sys.finger.prev_q[i]) / period : 0.0f;
-      float alpha = thumb_sys.finger.vel_filter_alpha[i];
-      thumb_sys.finger.cur_q_dot[i] = alpha * thumb_sys.finger.cur_q_dot[i] +
-                                      (1.0f - alpha) * 0.5f * (raw_vel + thumb_sys.finger.prev_q_dot_raw[i]);
-      thumb_sys.finger.cur_q_dot_raw[i] = raw_vel;
-      thumb_sys.finger.prev_q_dot_raw[i] = raw_vel;
-      thumb_sys.finger.prev_q[i] = thumb_sys.finger.cur_q[i];
-    }
-
-    for (int i = 0; i < INDEX_JOINT_NUM; i++)
-    {
-      float period = index_sys.controller.control_period;
-      float raw_vel = period != 0.0 ? (index_sys.finger.cur_q[i] - index_sys.finger.prev_q[i]) / period : 0.0f;
-      float alpha = index_sys.finger.vel_filter_alpha[i];
-      index_sys.finger.cur_q_dot[i] = alpha * index_sys.finger.cur_q_dot[i] +
-                                      (1.0f - alpha) * 0.5f * (raw_vel + index_sys.finger.prev_q_dot_raw[i]);
-      index_sys.finger.cur_q_dot_raw[i] = raw_vel;
-      index_sys.finger.prev_q_dot_raw[i] = raw_vel;
-      index_sys.finger.prev_q[i] = index_sys.finger.cur_q[i];
-    }
-
-    for (int i = 0; i < MIDDLE_JOINT_NUM; i++)
-    {
-      float period = middle_sys.controller.control_period;
-      float raw_vel = period != 0.0 ? (middle_sys.finger.cur_q[i] - middle_sys.finger.prev_q[i]) / period : 0.0f;
-      float alpha = middle_sys.finger.vel_filter_alpha[i];
-      middle_sys.finger.cur_q_dot[i] = alpha * middle_sys.finger.cur_q_dot[i] +
-                                       (1.0f - alpha) * 0.5f * (raw_vel + middle_sys.finger.prev_q_dot_raw[i]);
-      middle_sys.finger.cur_q_dot_raw[i] = raw_vel;
-      middle_sys.finger.prev_q_dot_raw[i] = raw_vel;
-      middle_sys.finger.prev_q[i] = middle_sys.finger.cur_q[i];
+      const DXL_AxisFeedback *a = &frame->axis[axis];
+      cur_ang_list[axis] = a->position_deg;
+      cur_vel_list[axis] = a->velocity_rpm;
+      cur_current_list[axis] = a->current_mA;
+      Hand_UpdateJoint(&sys->finger, j, a, seed);
+      if (seed)
+      {
+        sys->controller.est_z1[j] = sys->finger.cur_q[j];
+        sys->controller.est_z2[j] = 0.0f;
+        sys->controller.est_z3[j] = 0.0f;
+      }
     }
   }
+}
 
-  //////////////////
+static void Hand_Compute(const DXL_FeedbackFrame *frame, float *goals)
+{
+  Hand_ApplyFeedback(frame, false);
+  for (int i = 0; i < FINGER_NUM; i++)
+    updateFingerGravity(&finger_ptr_list[i]->finger, g_palm);
 
-  //  Get servo current of the joint
-  if (syncRead_PresentCurrent(myServoList, TOTAL_SERVO_NUM, cur_current_list, 1))
+  for (int i = 0; i < FINGER_NUM; i++)
   {
-    for (int i = 0; i < THUMB_JOINT_NUM; i++)
-      thumb_sys.finger.cur_current[i] = cur_current_list[i];
-    for (int i = 0; i < INDEX_JOINT_NUM; i++)
-      index_sys.finger.cur_current[i] = cur_current_list[THUMB_JOINT_NUM + i];
-    for (int i = 0; i < MIDDLE_JOINT_NUM; i++)
-      middle_sys.finger.cur_current[i] = cur_current_list[THUMB_JOINT_NUM + INDEX_JOINT_NUM + i];
-  }
-  else
-  {
-    return false;
+    updateFingerDynamics(&finger_ptr_list[i]->finger);
   }
 
-  //////////////////////
+  for (int i = 0; i < FINGER_NUM; i++)
+  {
+    if (finger_ptr_list[i]->controller.control_mode == FINGER_POS_CTRL)
+    {
+      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
+      {
+        jointCmdGeneration(&finger_ptr_list[i]->controller.traj_intp[j], finger_ptr_list[i]->controller.control_period);
+        if (finger_ptr_list[i]->controller.traj_intp[j].traj_progress < 0.9999f &&
+            finger_ptr_list[i]->controller.traj_intp[j].traj_progress > 0.01f &&
+            finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled == false)
+        {
+          finger_ptr_list[i]->controller.warning_code[j] |= WARNING_TRAJ_ABORTED;
+        }
+      }
 
-  return true;
+      fingerEndPointFK(&finger_ptr_list[i]->finger, i, finger_ptr_list[i]->controller.p_cmd);
+      jointAngController_InvDym(&finger_ptr_list[i]->finger, &finger_ptr_list[i]->controller);
+    }
+    else if (finger_ptr_list[i]->controller.control_mode == FINGER_FORCE_CTRL)
+    {
+      FingerController *ctrl = &finger_ptr_list[i]->controller;
+      ForceRamp_Update(&ctrl->f_ramp_force,
+                       &ctrl->f_cmd_org[0],
+                       ctrl->force_ramp_rate,
+                       ctrl->control_period,
+                       ctrl->contact_f_num_force);
+
+      ForceRamp_Update(&ctrl->f_ramp_torque,
+                       &ctrl->f_cmd_org[ctrl->contact_f_num_force],
+                       ctrl->torque_ramp_rate,
+                       ctrl->control_period,
+                       ctrl->contact_f_num_torque);
+
+      float force_cmd[6] = {0};
+      for (int j = 0; j < ctrl->contact_f_num_force; j++)
+        force_cmd[j] = ctrl->f_ramp_force.f_cmd[j];
+      for (int j = 0; j < ctrl->contact_f_num_torque; j++)
+        force_cmd[ctrl->contact_f_num_force + j] = ctrl->f_ramp_torque.f_cmd[j];
+
+      if (!computeProjF_4x3_FR(&finger_ptr_list[i]->finger, ctrl, force_cmd))
+      {
+        Hand_Fail(&hand, HAND_COMPUTE, DXL_ERR_INVALID_PARAM);
+        return;
+      }
+      fingerForceCtrl_Open(&finger_ptr_list[i]->finger, ctrl);
+    }
+    else if (finger_ptr_list[i]->controller.control_mode == FINGER_IDLE)
+    {
+      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
+      {
+        finger_ptr_list[i]->controller.tau_d[j] = 0.0f;
+      }
+    }
+    else
+    {
+      Hand_Fail(&hand, HAND_COMPUTE, DXL_ERR_INVALID_PARAM);
+      return;
+    }
+  }
+
+  for (int i = 0; i < FINGER_NUM; i++)
+  {
+    computeGoalCurrent(&finger_ptr_list[i]->finger, &finger_ptr_list[i]->controller);
+  }
+  int axis = 0;
+  for (int i = 0; i < FINGER_NUM; ++i)
+    for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; ++j)
+      goals[axis++] = finger_ptr_list[i]->controller.goal_current[j];
 }
 
 // CAN1 parsing function
 // ---------------------------------------------------------- //
 void CAN_Parsing_PingReq(CAN_Frame *frame)
 {
+  (void)frame;
   uint8_t data[8] = {};
   addCANMsgToQueue(CANID_PING_RESP, 8, data);
 }
@@ -1912,8 +1766,7 @@ void addCANMsgToQueue(const uint32_t id, const uint8_t dlc, const uint8_t *data)
   memcpy(response_frame.data, data, dlc);
   if (!CAN_Queue_Push(&can_tx_queue, &response_frame))
   {
-    hand_error_code |= ERR_CAN_TX_QUEUE_FULL;
-    Error_Handler();
+    Hand_Fail(&hand, HAND_CAN_TX, DXL_OK);
   }
 }
 
@@ -1922,28 +1775,29 @@ void addCANMsgToQueue(const uint32_t id, const uint8_t dlc, const uint8_t *data)
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 {
 
+  if (hcan != &hcan1)
+    return;
   CAN_RxHeaderTypeDef rxHeader;
-  // uint8_t rxData[8];
   CAN_Frame frame;
-
-  // get all can_frame messages in the FIFO
-  while (HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0) > 0)
+  // At most one hardware FIFO per IRQ. Never issue servo traffic in an ISR.
+  for (unsigned n = 0; n < 3u && HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0); ++n)
   {
-    if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHeader, rxData) == HAL_OK)
+    if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHeader, rxData) != HAL_OK)
     {
-      // store the received message in a CAN_Frame struct
-      frame.id = (rxHeader.IDE == CAN_ID_STD) ? rxHeader.StdId : rxHeader.ExtId;
-      frame.dlc = rxHeader.DLC;
-      memcpy(frame.data, rxData, 8);
-
-      // push to queue
-      if (!CAN_Queue_Push(&can_rx_queue, &frame))
-      {
-        hand_error_code |= ERR_CAN_RX_QUEUE_FULL;
-        Error_Handler();
-      }
+      hand.irqFault = HAND_CAN_RX;
+      break;
+    }
+    frame.id = (rxHeader.IDE == CAN_ID_STD) ? rxHeader.StdId : rxHeader.ExtId;
+    frame.dlc = rxHeader.DLC;
+    memcpy(frame.data, rxData, 8);
+    if (!CAN_Queue_Push(&can_rx_queue, &frame))
+    {
+      hand.irqFault = HAND_CAN_RX;
+      break;
     }
   }
+  if (hand.irqFault == HAND_CAN_RX)
+    (void)HAL_CAN_DeactivateNotification(hcan, CAN_IT_RX_FIFO0_MSG_PENDING);
 }
 
 // CAN setting function
@@ -1980,7 +1834,8 @@ void CAN1_FilterInit(uint32_t FilterBank, uint32_t FilterMode, uint32_t FilterSc
   // sFilterConfig.SlaveStartFilterBank = 0; // only used for dual CAN
   if (HAL_CAN_ConfigFilter(&hcan1, &sFilterConfig) != HAL_OK)
   {
-    // HAL_GPIO_WritePin(GPIOD, LD3_Pin, GPIO_PIN_SET);
+    Hand_Fail(&hand, HAND_CAN_START, DXL_OK);
+    Hand_Halt();
   }
 }
 
@@ -2002,13 +1857,11 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 // ---------------------------------------------------------- //
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
-  // Check which version of the timer triggered this callback and toggle LED
-  // if (htim == &htim6)
-  if (htim->Instance == htim6.Instance)
+  if (htim == &htim6)
   {
-    controlFlag = true;
+    Hand_Tick(&hand, Hand_NowUs());
   }
-  else if (htim->Instance == htim7.Instance)
+  else if (htim == &htim7)
   {
     for (int i = 0; i < FINGER_NUM; i++)
     {
@@ -2024,36 +1877,22 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 
 // Servo communication
 // ---------------------------------------------------------- //
-uint16_t servoException(ServoXM4340 *servo, int max_rx_err_ctr)
-{
-  if (servo->RX_err_ctr > max_rx_err_ctr)
-  {
-    return ERR_SERVO_RX_FAIL;
-  }
-  if (servo->state == SERVO_SHUTDOWN)
-  {
-    getServo_Shutdown(servo, 10);
-    return ERR_SERVO_SHUTDOWN;
-  }
-  return 0;
-}
-
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
-  if (huart->Instance == USART6)
-  {
-    DXL_SetTxFinished(true);
-  }
+  if (huart == &huart6)
+    DXL_OnTxComplete(&dxl);
 }
 
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
+  if (huart == &huart6)
+    DXL_OnUartError(&dxl, huart->ErrorCode);
+}
 
-  if (huart->Instance == USART6)
-  {
-    UNUSED(huart);
-    DXL_SetRxFinished(true);
-  }
+void HAL_UART_AbortReceiveCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart == &huart6)
+    DXL_OnRxStopped(&dxl);
 }
 /* USER CODE END 4 */
 
@@ -2064,26 +1903,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  while (HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0 && !CAN_Queue_IsEmpty(&can_tx_queue))
-  {
-    // CAN_TxHeaderTypeDef TxHeader;
-    // uint32_t TxMailbox;
-    // CAN_Frame tx_frame;
-
-    // tx_frame.id = CANID_RESP_ERROR_CHECK; // Set the response ID
-    // tx_frame.dlc = 8;                     // Set the data length
-    // tx_frame.data[0] = error_code;
-
-    // CAN_TxheaderSetup(&TxHeader, tx_frame.id, 0, CAN_ID_STD, CAN_RTR_DATA, tx_frame.dlc, DISABLE);
-    // HAL_CAN_AddTxMessage(&hcan1, &TxHeader, tx_frame.data, &TxMailbox);
-  }
-
-  for (int i = 0; i < TOTAL_SERVO_NUM; i++)
-  {
-    setServo_TorqueENA(&myServoList[i], TORQUE_DISABLE, 10);
-  }
-
-  /* User can add his own implementation to report the HAL error return state */
+  // May run before clocks and DMA are initialized. Never wait on CAN or UART here.
   __disable_irq();
   while (1)
   {

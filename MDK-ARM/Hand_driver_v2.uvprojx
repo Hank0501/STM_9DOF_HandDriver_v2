@@ -337,7 +337,7 @@
               <MiscControls />
               <Define>USE_HAL_DRIVER,STM32F407xx</Define>
               <Undefine />
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../My_CANBus;../My_Finger;../My_TrajGen;../../Lib/XM430_STM_Library;../My_ForceGen</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../My_CANBus;../My_Finger;../My_TrajGen;../../../Lib/XM430_STM_Library;../My_ForceGen</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -419,7 +419,27 @@
             <File>
               <FileName>my_dynamixel.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\Lib\XM430_STM_Library\my_dynamixel.c</FilePath>
+              <FilePath>..\..\..\Lib\XM430_STM_Library\my_dynamixel.c</FilePath>
+            </File>
+            <File>
+              <FileName>dxl_protocol2.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_protocol2.c</FilePath>
+            </File>
+            <File>
+              <FileName>dxl_port_stm32.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_port_stm32.c</FilePath>
+            </File>
+            <File>
+              <FileName>xm430_bus.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\Lib\XM430_STM_Library\xm430_bus.c</FilePath>
+            </File>
+            <File>
+              <FileName>hand_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/hand_control.c</FilePath>
             </File>
             <File>
               <FileName>main.c</FileName>
@@ -582,4 +602,3 @@
     <files />
   </RTE>
 </Project>
-
