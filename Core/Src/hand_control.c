@@ -280,6 +280,33 @@ static bool bus_ready(DXL_Bus *b, bool (*quiet)(void))
     return quiet() && DXL_RecoverBus(b, DXL_TimeoutMs(HAND_IO_TIMEOUT_MS)) == DXL_OK;
 }
 
+/* A failed preflight can leave part of the group unidentified. Recheck only
+ * those devices, then release the recognized subset without assuming that a
+ * different model uses the XM430 torque register. Keep the original mask order. */
+static void stop_partial_group(HandControl *h, bool (*quiet)(void), const bool *off)
+{
+    DXL_Device *available[HAND_AXIS_COUNT];
+    size_t count = 0;
+    DXL_Time time = DXL_TimeoutMs(HAND_IO_TIMEOUT_MS);
+    for (size_t i = 0; i < h->group.count; ++i) {
+        DXL_Device *d = h->group.members[i];
+        if (!d->identified) {
+            DXL_DeviceInfo info;
+            if (!bus_ready(h->bus, quiet))
+                return;
+            if (DXL_Ping(d, &info, time) != DXL_OK)
+                continue;
+        }
+        if (d->info.modelNumber == XM430_W350_MODEL || d->info.modelNumber == XM430_W210_MODEL)
+            available[count++] = d;
+    }
+    DXL_Group subset;
+    if (count && DXL_GroupInit(&subset, available, count) == DXL_OK && bus_ready(h->bus, quiet)) {
+        DXL_Result rc = XM430_SyncWriteTorqueEnable(&subset, off, count, time);
+        h->stopSent = rc == DXL_OK && count == HAND_AXIS_COUNT;
+    }
+}
+
 /* Foreground only. The first failure is latched even if stop or recovery fails. */
 void Hand_StopTorque(HandControl *h, bool (*quiet)(void))
 {
@@ -291,7 +318,10 @@ void Hand_StopTorque(HandControl *h, bool (*quiet)(void))
     h->stopAttempted = true;
     if (!bus_ready(b, quiet))
         return;
-    h->stopSent = XM430_SyncWriteTorqueEnable(&h->group, off, DXL_ARRAY_SIZE(off), timeout) == DXL_OK;
+    DXL_Result rc = XM430_SyncWriteTorqueEnable(&h->group, off, DXL_ARRAY_SIZE(off), timeout);
+    h->stopSent = rc == DXL_OK;
+    if (rc == DXL_ERR_UNSUPPORTED)
+        stop_partial_group(h, quiet, off);
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
         if (!bus_ready(b, quiet))

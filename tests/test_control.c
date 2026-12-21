@@ -93,10 +93,12 @@ static void respond(const uint8_t *tx, uint16_t size)
         ++writes;
     } else if (tx[7] == INSTRUCTION_SYNC_WRITE && tx[8] == XM430_ADDR_TORQUE_ENABLE) {
         ++stops;
-        for (int i = 0; i < 9; ++i) {
-            if (tx[12 + i * 2] != i + 1 || tx[13 + i * 2] != 0)
+        for (unsigned i = 12; i + 1 < size - 2u; i += 2) {
+            uint8_t target = tx[i];
+            if (!target || target > 9 || target == badModel || target == missing || tx[i + 1] != 0)
                 f.orderingFault = true;
-            torque[i + 1] = tx[13 + i * 2];
+            else
+                torque[target] = 0;
         }
     } else
         f.orderingFault = true;
@@ -234,11 +236,17 @@ int main(void)
     badModel = 7;
     CHECK(!Hand_Prepare(&hand, true) && hand.startupId == 7 && hand.result == DXL_ERR_UNSUPPORTED);
     CHECK(!settingWrites && !writes && !standardReads && !fastReads);
+    torque[9] = 1;
+    Hand_StopTorque(&hand, quiet);
+    CHECK(!hand.stopSent && hand.torqueOffMask == (511 - 64) && !torque[9] && !f.orderingFault);
 
     CHECK(setup());
     missing = 4;
     CHECK(!Hand_Prepare(&hand, true) && hand.startupId == 4 && hand.result == DXL_ERR_RX_TIMEOUT);
     CHECK(!settingWrites && !writes);
+    torque[7] = 1;
+    Hand_StopTorque(&hand, quiet);
+    CHECK(!hand.stopSent && hand.torqueOffMask == (511 - 8) && !torque[7] && !f.orderingFault);
 
     CHECK(setup());
     oldFirmware = 0;
