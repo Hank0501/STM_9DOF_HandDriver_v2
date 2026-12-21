@@ -239,7 +239,7 @@ void getFingerLinkState(Finger *finger)
         multiplyTransform(&temp_tf, &finger->tf_joint[i], &temp_tf);
 
         // compute P_link of link i+1
-        applyTransformation(&temp_tf, &finger->P_link_bdf[i], finger->P_link[i]);
+        applyTransformation(&temp_tf, finger->P_link_bdf[i], finger->P_link[i]);
 
         // compute P_frame of frame i+1
         finger->P_frame[i + 1][0] = temp_tf.p[0];
@@ -342,8 +342,8 @@ void getFingerLinkState(Finger *finger)
         float link_inertia_in_frame[3][3] = {};
         float link_inertia_in_base[3][3] = {};
         memcpy(&rot_base_frame, tf_base_frame.R, sizeof(tf_base_frame.R));
-        matTrsp3x3(&rot_base_frame, &rot_frame_base);
-        getInertia(finger->inertia_param[i], &link_inertia_in_frame);
+        matTrsp3x3(rot_base_frame, rot_frame_base);
+        getInertia(finger->inertia_param[i], link_inertia_in_frame);
         matMul3x3(link_inertia_in_frame, rot_frame_base, link_inertia_in_base);
         matMul3x3(rot_base_frame, link_inertia_in_base, link_inertia_in_base);
 
@@ -566,7 +566,6 @@ void getInverseDynamics(const Finger *finger, const float *q_cmd_dot2, float *to
         float temp_h3[3];
         float temp_h4[3];
         float temp_h5[3];
-        float temp_h6[3];
 
         // temp12 = R_i_i+1 * torque_joint[i+1]
         if (joint_idx < finger->joint_num - 1)
@@ -616,8 +615,6 @@ void getInverseDynamics(const Finger *finger, const float *q_cmd_dot2, float *to
     for (int i = 1; i <= finger->joint_num; i++)
     {
         int joint_idx = i - 1;
-        int frame_idx = i;
-
         float temp[3];
         applyRotation(finger->tf_joint[joint_idx].R, torque_joint[joint_idx], temp); // temp15 = R_i-1_i * torque_joint[i]
         torque[joint_idx] = temp[2];                                                 // the z-axis is the joint direction
