@@ -417,9 +417,9 @@
               <FilePath>..\My_ForceGen\my_force_gen.c</FilePath>
             </File>
             <File>
-              <FileName>my_dynamixel.c</FileName>
+              <FileName>xm430.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\..\Lib\XM430_STM_Library\my_dynamixel.c</FilePath>
+              <FilePath>..\..\..\Lib\XM430_STM_Library\xm430.c</FilePath>
             </File>
             <File>
               <FileName>dxl_protocol2.c</FileName>
@@ -432,14 +432,24 @@
               <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_port_stm32.c</FilePath>
             </File>
             <File>
-              <FileName>xm430_bus.c</FileName>
+              <FileName>dxl_bus.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\..\Lib\XM430_STM_Library\xm430_bus.c</FilePath>
+              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_bus.c</FilePath>
             </File>
             <File>
               <FileName>hand_control.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/hand_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>dxl_instruction.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_instruction.c</FilePath>
+            </File>
+            <File>
+              <FileName>hand_feedback.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>../Core/Src/hand_feedback.c</FilePath>
             </File>
             <File>
               <FileName>main.c</FileName>

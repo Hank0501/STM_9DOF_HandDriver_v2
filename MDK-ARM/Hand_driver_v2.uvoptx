@@ -469,8 +469,8 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\my_dynamixel.c</PathWithFileName>
-      <FilenameWithoutPath>my_dynamixel.c</FilenameWithoutPath>
+      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\xm430.c</PathWithFileName>
+      <FilenameWithoutPath>xm430.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
     </File>
@@ -505,8 +505,8 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\xm430_bus.c</PathWithFileName>
-      <FilenameWithoutPath>xm430_bus.c</FilenameWithoutPath>
+      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\dxl_bus.c</PathWithFileName>
+      <FilenameWithoutPath>dxl_bus.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
     </File>
@@ -519,6 +519,30 @@
       <bDave2>0</bDave2>
       <PathWithFileName>../Core/Src/hand_control.c</PathWithFileName>
       <FilenameWithoutPath>hand_control.c</FilenameWithoutPath>
+      <RteFlg>0</RteFlg>
+      <bShared>0</bShared>
+    </File>
+    <File>
+      <GroupNumber>2</GroupNumber>
+      <FileNumber>38</FileNumber>
+      <FileType>1</FileType>
+      <tvExp>0</tvExp>
+      <tvExpOptDlg>0</tvExpOptDlg>
+      <bDave2>0</bDave2>
+      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\dxl_instruction.c</PathWithFileName>
+      <FilenameWithoutPath>dxl_instruction.c</FilenameWithoutPath>
+      <RteFlg>0</RteFlg>
+      <bShared>0</bShared>
+    </File>
+    <File>
+      <GroupNumber>2</GroupNumber>
+      <FileNumber>39</FileNumber>
+      <FileType>1</FileType>
+      <tvExp>0</tvExp>
+      <tvExpOptDlg>0</tvExpOptDlg>
+      <bDave2>0</bDave2>
+      <PathWithFileName>../Core/Src/hand_feedback.c</PathWithFileName>
+      <FilenameWithoutPath>hand_feedback.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
     </File>

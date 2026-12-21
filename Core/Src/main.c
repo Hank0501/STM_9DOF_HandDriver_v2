@@ -65,7 +65,6 @@ typedef struct FingerSystem
 /* USER CODE BEGIN PD */
 #define RAD_2_DEG 57.2958f
 #define DEG_2_RAD 0.01745329f
-#define RPM_2_RADS 0.10471976f
 
 #define FINGER_NUM 3
 
@@ -238,12 +237,14 @@ FingerSystem *finger_ptr_list[FINGER_NUM] = {&thumb_sys, &index_sys, &middle_sys
 // Variables related to servo communication
 static DXL_Bus dxl;
 static HandControl hand = {.bus = &dxl};
-volatile ServoXM4340 myServoList[TOTAL_SERVO_NUM];
+static DXL_Device myServoList[TOTAL_SERVO_NUM];
+#if TOTAL_SERVO_NUM != HAND_AXIS_COUNT
+#error Hand feedback must match the configured joint count
+#endif
 float goal_current_list[TOTAL_SERVO_NUM];
 float cur_ang_list[TOTAL_SERVO_NUM];
 float cur_vel_list[TOTAL_SERVO_NUM];
 float cur_current_list[TOTAL_SERVO_NUM];
-float goal_position_list[TOTAL_SERVO_NUM];
 
 // CAN communication
 // --------------------------------------------------------- //
@@ -269,8 +270,8 @@ void fingerEndPointFK(Finger *finger, int finger_idx, float end_point[3]);
 void computeGoalCurrent(const Finger *finger, FingerController *controller);
 static uint32_t Hand_NowUs(void);
 static void Hand_Halt(void);
-static void Hand_ApplyFeedback(const DXL_FeedbackFrame *frame, bool seed);
-static void Hand_Compute(const DXL_FeedbackFrame *frame, float *goals);
+static void Hand_ApplyFeedback(const HandFeedback *frame, bool seed);
+static void Hand_Compute(const HandFeedback *frame, float *goals);
 void CAN_Parsing_PingReq(CAN_Frame *frame);
 void CAN_Parsing_FgrMode(CAN_Frame *frame);
 void CAN_Parsing_FgrModeTrig(CAN_Frame *frame);
@@ -348,16 +349,21 @@ int main(void)
 
   // Servo initialization
   // ------------------------------------------------------ //
-  DXL_InitServo(&myServoList[0], SERVO_ID_THUMB_TMC, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[1], SERVO_ID_THUMB_PIP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[2], SERVO_ID_THUMB_IP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[3], SERVO_ID_INDEX_MCP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[4], SERVO_ID_INDEX_PIP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[5], SERVO_ID_INDEX_DIP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[6], SERVO_ID_MIDDLE_MCP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[7], SERVO_ID_MIDDLE_PIP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_InitServo(&myServoList[8], SERVO_ID_MIDDLE_DIP, &huart6, GPIOD, GPIO_PIN_15);
-  DXL_Result attach = DXL_AttachBus(&dxl, myServoList, TOTAL_SERVO_NUM, Hand_NowUs);
+  const DXL_BusConfig busConfig = {&huart6, GPIOD, GPIO_PIN_15, Hand_NowUs};
+  static const uint8_t ids[TOTAL_SERVO_NUM] = {
+      SERVO_ID_THUMB_TMC, SERVO_ID_THUMB_PIP, SERVO_ID_THUMB_IP,
+      SERVO_ID_INDEX_MCP, SERVO_ID_INDEX_PIP, SERVO_ID_INDEX_DIP,
+      SERVO_ID_MIDDLE_MCP, SERVO_ID_MIDDLE_PIP, SERVO_ID_MIDDLE_DIP
+  };
+  DXL_Device *members[TOTAL_SERVO_NUM];
+  DXL_Result attach = DXL_BusInit(&dxl, &busConfig);
+  for (size_t i = 0; i < DXL_ARRAY_SIZE(ids) && attach == DXL_OK; ++i)
+  {
+    members[i] = &myServoList[i];
+    attach = DXL_DeviceInit(members[i], &dxl, ids[i]);
+  }
+  if (attach == DXL_OK)
+    attach = DXL_GroupInit(&hand.group, members, DXL_ARRAY_SIZE(members));
   if (attach != DXL_OK)
     Hand_Fail(&hand, HAND_INIT, attach);
   if (attach != DXL_OK || !Hand_Prepare(&hand, HAND_TRY_FAST_SYNC_READ))
@@ -1014,7 +1020,7 @@ static bool Hand_BusQuiet(void)
   uint32_t lastActivity = start;
   while (Hand_NowUs() - start < 15000u)
   {
-    if (dxl.stopping || huart6.RxState != HAL_UART_STATE_READY ||
+    if (DXL_GetBusState(&dxl).stopping || huart6.RxState != HAL_UART_STATE_READY ||
         huart6.gState != HAL_UART_STATE_READY ||
         (huart6.hdmarx->Instance->CR & DMA_SxCR_EN) ||
         (huart6.hdmatx->Instance->CR & DMA_SxCR_EN))
@@ -1060,7 +1066,7 @@ static void Hand_Halt(void)
   Error_Handler();
 }
 
-static void Hand_ApplyFeedback(const DXL_FeedbackFrame *frame, bool seed)
+static void Hand_ApplyFeedback(const HandFeedback *frame, bool seed)
 {
   int axis = 0;
   for (int i = 0; i < FINGER_NUM; ++i)
@@ -1068,7 +1074,7 @@ static void Hand_ApplyFeedback(const DXL_FeedbackFrame *frame, bool seed)
     FingerSystem *sys = finger_ptr_list[i];
     for (int j = 0; j < sys->finger.joint_num; ++j, ++axis)
     {
-      const DXL_AxisFeedback *a = &frame->axis[axis];
+      const HandAxisFeedback *a = &frame->axis[axis];
       cur_ang_list[axis] = a->position_deg;
       cur_vel_list[axis] = a->velocity_rpm;
       cur_current_list[axis] = a->current_mA;
@@ -1083,7 +1089,7 @@ static void Hand_ApplyFeedback(const DXL_FeedbackFrame *frame, bool seed)
   }
 }
 
-static void Hand_Compute(const DXL_FeedbackFrame *frame, float *goals)
+static void Hand_Compute(const HandFeedback *frame, float *goals)
 {
   Hand_ApplyFeedback(frame, false);
   for (int i = 0; i < FINGER_NUM; i++)

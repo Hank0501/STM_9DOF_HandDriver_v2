@@ -26,8 +26,8 @@ def run():
             "-ICore/Inc", "-IMy_Finger", "-IMy_TrajGen", "-IMy_ForceGen",
             "-I" + str(LIB), "-I" + str(LIB / "tests/hal"),
             *[str(LIB / src) for src in ("dxl_protocol2.c", "dxl_port_stm32.c",
-                                         "xm430_bus.c", "my_dynamixel.c", "tests/hal/fake.c")],
-            "Core/Src/hand_control.c", "My_Finger/finger_control.c", "tests/test_control.c",
+                                         "dxl_bus.c", "dxl_instruction.c", "xm430.c", "tests/hal/fake.c")],
+            "Core/Src/hand_control.c", "Core/Src/hand_feedback.c", "My_Finger/finger_control.c", "tests/test_control.c",
             "-nostartfiles", "-Wl,--gc-sections,-e,main", "-specs=nosys.specs",
             "-lm", "-lc", "-lgcc", "-o", str(target),
         ], cwd=ROOT, check=True)

@@ -1,7 +1,7 @@
 #ifndef HAND_CONTROL_H
 #define HAND_CONTROL_H
 
-#include "my_dynamixel.h"
+#include "hand_feedback.h"
 #include "my_finger.h"
 
 /* Initial budgets in microseconds. Validate with measured worst-case times on the board. */
@@ -24,7 +24,10 @@ typedef enum {
 
 typedef struct {
     DXL_Bus *bus;
-    DXL_FeedbackFrame frame;
+    DXL_Group group;
+    DXL_ReadMode readMode;
+    HandFeedback frame;
+    uint8_t hardwareStatus[HAND_AXIS_COUNT];
     DXL_Diag readDiag, writeDiag, faultDiag;
     volatile HandFault irqFault;
     HandFault fault;
@@ -37,14 +40,14 @@ typedef struct {
     uint32_t latenessUs, readUs, computeUs, writeUs, elapsedUs, maxElapsedUs;
 } HandControl;
 
-typedef void (*HandCompute)(const DXL_FeedbackFrame *frame, float *goals);
+typedef void (*HandCompute)(const HandFeedback *frame, float *goals);
 
 void Hand_Fail(HandControl *h, HandFault fault, DXL_Result result);
 bool Hand_CheckFault(HandControl *h);
 bool Hand_Prepare(HandControl *h, bool tryFast);
 bool Hand_Enable(HandControl *h);
 bool Hand_FirstFrame(HandControl *h);
-void Hand_UpdateJoint(volatile Finger *finger, int joint, const DXL_AxisFeedback *axis, bool seed);
+void Hand_UpdateJoint(volatile Finger *finger, int joint, const HandAxisFeedback *axis, bool seed);
 void Hand_Tick(HandControl *h, uint32_t now);
 bool Hand_Step(HandControl *h, float *goals, HandCompute compute);
 void Hand_StopTorque(HandControl *h, bool (*quiet)(void));
