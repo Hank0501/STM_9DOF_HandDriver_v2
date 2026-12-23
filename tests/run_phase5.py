@@ -18,20 +18,31 @@ def run():
     parser.add_argument("--cc", default="arm-none-eabi-gcc")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hand-control-") as directory:
-        target = Path(directory) / "control.elf"
-        subprocess.run([
-            args.cc, "-std=c11", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=hard",
-            "-mfpu=fpv4-sp-d16", "-O2", "-Wall", "-Wextra", "-Werror",
-            "-fshort-enums", "-funsigned-char", "-ffunction-sections", "-fdata-sections",
-            "-ICore/Inc", "-IMy_Finger", "-IMy_TrajGen", "-IMy_ForceGen",
-            "-I" + str(LIB), "-I" + str(LIB / "tests/hal"),
-            *[str(LIB / src) for src in ("dxl_protocol2.c", "dxl_port_stm32.c",
-                                         "dxl_bus.c", "dxl_instruction.c", "xm430.c", "tests/hal/fake.c")],
-            "Core/Src/hand_control.c", "Core/Src/hand_feedback.c", "My_Finger/finger_control.c", "tests/test_control.c",
-            "-nostartfiles", "-Wl,--gc-sections,-e,main", "-specs=nosys.specs",
-            "-lm", "-lc", "-lgcc", "-o", str(target),
-        ], cwd=ROOT, check=True)
-        execute(target)
+        sources = sorted(ROOT.glob("My_*/*.c"))
+        cases = [
+            ("control", []), ("app", []),
+            ("app", ["-DHAND_COMM_MODE_MASK=1"]),
+            ("app", ["-DTEST_BOOT_FAULT"]),
+            ("app", ["-DTEST_CAN_PRESSURE"]), ("app", ["-DTEST_BUS_OFF"]),
+            ("recovery", ["-DHAND_COMM_MODE_MASK=3", "-DHAND_COMM_ALLOW_TIMEOUT=1",
+                          "-DHAND_COMM_MAX_HOLD_MA=5.0f"]),
+        ]
+        for name, policy in cases:
+            print("Testing", name, *policy, flush=True)
+            target = Path(directory) / (name + ".elf")
+            subprocess.run([
+                args.cc, *policy, "-std=c11", "-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=hard",
+                "-mfpu=fpv4-sp-d16", "-O2", "-Wall", "-Wextra", "-Werror",
+                "-fshort-enums", "-funsigned-char", "-ffunction-sections", "-fdata-sections",
+                "-IMy_App", "-IMy_CANBus", "-IMy_Hand", "-IMy_Finger", "-IMy_TrajGen", "-IMy_ForceGen",
+                "-I" + str(LIB), "-I" + str(LIB / "tests/hal"),
+                *[str(LIB / src) for src in ("dxl_protocol2.c", "dxl_port_stm32.c",
+                                             "dxl_bus.c", "dxl_instruction.c", "xm430.c", "tests/hal/fake.c")],
+                *sources, f"tests/test_{name}.c",
+                "-nostartfiles", "-Wl,--gc-sections,-e,main", "-specs=nosys.specs",
+                "-lm", "-lc", "-lgcc", "-o", str(target),
+            ], cwd=ROOT, check=True)
+            execute(target)
 
 
 if __name__ == "__main__":

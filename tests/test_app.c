@@ -1,0 +1,310 @@
+/* Real foreground, hand, CAN queues, controllers and DXL protocol. Only the
+ * board and the nine devices are replaced, including a tick during CAN TX. */
+#include "app.h"
+#include "app_can.h"
+#include "app_port.h"
+#include "hand_control.h"
+#include "fake_servos.h"
+#include "hand_model_08.h"
+#include "my_can_table.h"
+
+/* Inspect the same objects a debugger sees, without exposing them in app.h. */
+extern HandControlState hand_control;
+extern AppCanContext app_can;
+extern CAN_Queue can_tx_queue;
+extern FingerReportControl finger_report[FINGER_NUM];
+extern uint16_t hand_error_code;
+static uint32_t scheduledUs;
+static unsigned stage, sent;
+static bool injectTick, rejectTx, button, mailboxBusy;
+static uint32_t lastId;
+static CAN_Frame diagFrame, lastFrame;
+static bool haveFrame, bootFault, diagnosticStarted, busOff;
+static unsigned quietCalls;
+
+static void tick(void)
+{
+    scheduledUs += HAND_PERIOD_US;
+    f.now = scheduledUs;
+    App_OnControlTick(f.now);
+}
+
+static void check_current(const uint8_t *tx, uint16_t size)
+{
+    if (!readDone || size != 41 || tx[4] != 254 || dxl_u16(tx + 10) != 2 ||
+        dxl_u16(tx + 39) != updateCRC(0, tx, 39))
+        f.orderingFault = true;
+    /* All axes are idle in both cycles. Check every ID and both current bytes. */
+    for (int i = 0; i < 9; ++i)
+        if (tx[12 + 3*i] != i+1 || dxl_u16(tx + 13 + 3*i) != 0)
+            f.orderingFault = true;
+    readDone = false;
+}
+
+DXL_Bus *Board_Init(DXL_BusConfig *config)
+{
+    stage = 1;
+    *config = servo_config();
+    return &f.bus;
+}
+
+/* Observe the simulated devices through their registers, not App internals. */
+static uint16_t enabled_mask(void)
+{
+    uint16_t mask = 0;
+    for (unsigned i = 0; i < HAND_AXIS_COUNT; ++i)
+        if (torque[i + 1])
+            mask |= (uint16_t)(1u << i);
+    return mask;
+}
+
+bool Board_ConfigureCAN(void)
+{
+    if (stage != 1 || fastReads != 2 || enabled_mask())
+        f.orderingFault = true;
+    stage = 2;
+    return true;
+}
+
+void Board_DelayMs(uint32_t ms)
+{
+    if (stage == 2 && ms == 500 && enabled_mask() == 0)
+        stage = 3;
+    else if (stage == 3 && ms == 100 && enabled_mask() == 511 && fastReads == 2)
+        stage = 4;
+    else
+        f.orderingFault = true;
+}
+
+bool Board_StartCAN(void)
+{
+    if (stage != 4 || fastReads != 3)
+        f.orderingFault = true;
+    stage = 5;
+    return true;
+}
+
+bool Board_StartTimers(uint32_t controlPeriodUs)
+{
+    if (stage != 5 || controlPeriodUs != HAND_PERIOD_US)
+        f.orderingFault = true;
+    stage = 6;
+    scheduledUs = f.now;
+    App_OnControlStart(scheduledUs);
+    return true;
+}
+
+bool Board_ButtonPressed(void) { return button; }
+bool Board_CanBusOff(void) { return busOff; }
+bool Board_CanRxOverrun(void) { return false; }
+bool Board_SampleBusQuiet(void) { return true; }
+bool Board_StartDiagnosticCAN(void) { diagnosticStarted = true; return true; }
+bool Board_ReadDiagnostic(CAN_Frame *frame)
+{
+    if (!haveFrame) return false;
+    haveFrame = false;
+    *frame = diagFrame;
+    return true;
+}
+bool Board_CanSend(void) { return !mailboxBusy; }
+bool Board_BusQuiet(void) { ++quietCalls; return true; }
+
+bool Board_Send(CAN_Frame *frame)
+{
+    if (frame->dlc != 8 || (stage != 6 && stage != 7))
+        f.orderingFault = true;
+    if (stage == 7 && !bootFault && (zeroWrites != 1 || hand_control.zeroCurrentMask != 511))
+        f.orderingFault = true;
+    lastFrame = *frame;
+    ++sent;
+    lastId = frame->id;
+    if (injectTick) {
+        injectTick = false;
+        tick();
+    }
+    return !rejectTx;
+}
+
+void Board_StopIO(void)
+{
+    if (stage != (bootFault ? 1u : 6u) || stops || enabled_mask() != (bootFault ? 0 : 511))
+        f.orderingFault = true;
+    stage = 7;
+    stoppingHand = true;
+}
+
+void Board_Fatal(void)
+{
+    if (stage != 7 || stops != 1 || enabled_mask() != 0)
+        f.orderingFault = true;
+    stage = 8;
+}
+
+int main(void)
+{
+#ifdef TEST_BOOT_FAULT
+    bootFault = true;
+    missing = 4;
+    mailboxBusy = true;
+#endif
+    App_Init();
+    if (bootFault) {
+        CHECK(stage == 7 && !f.orderingFault && diagnosticStarted && !sent);
+        CHECK(hand_control.status.state == HAND_HALTED && hand_control.startupId == 4);
+        CHECK(!zeroWrites && !writes && stops == 1 && hand_control.torqueOffMask == 503);
+        mailboxBusy = false;
+        App_Poll();
+        CHECK(sent == 1 && lastId == 100 && dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_INIT);
+        CHECK(dxl_u16(lastFrame.data+6) == 503 && lastFrame.data[5] == 7);
+        diagFrame = (CAN_Frame){0, 0, {0}};
+        haveFrame = true;
+        App_Poll();
+        CHECK(sent == 2 && lastId == 101 && !writes && !f.orderingFault);
+        return 0;
+    }
+    CHECK(stage == 6 && !f.orderingFault && !standardReads && !settingWrites);
+    CHECK(hand_error_code == 0 && enabled_mask() == 511);
+    CHECK(hand_control.model == &hand_model_08 && app_can.model == hand_control.model);
+    CHECK(app_can.tx_queue == &can_tx_queue && app_can.reports == finger_report);
+    CAN_Frame ping = {CANID_PING_REQ, 8, {0}};
+    /* Mode markers at slots 4 and 5 distinguish the per-poll RX budget. */
+    CAN_Frame marker = {CANID_FINGER_MODE, 8, {0, FINGER_POS_CTRL}};
+    for (unsigned i = 0; i < 3; ++i)
+        CHECK(App_OnCanRx(&ping));
+    CHECK(App_OnCanRx(&marker));
+    marker.data[0] = 1;
+    CHECK(App_OnCanRx(&marker));
+    CHECK(App_OnCanRx(&ping));
+    CHECK(App_OnCanRx(&ping));
+    tick();
+    App_Poll();
+    CHECK(writes == 1 && !sent);
+    CHECK(hand_model_08.fingers[0]->controller.control_mode_buffer == FINGER_IDLE);
+    mailboxBusy = true;
+    App_Poll();
+    CHECK(!sent && hand_model_08.fingers[0]->controller.control_mode_buffer == FINGER_POS_CTRL);
+    CHECK(hand_model_08.fingers[1]->controller.control_mode_buffer == FINGER_IDLE);
+    /* All five Pongs are now eligible. Only three can leave in this poll. */
+    mailboxBusy = false;
+    App_Poll();
+    CHECK(sent == 3 && lastId == CANID_PING_RESP);
+    CHECK(hand_model_08.fingers[1]->controller.control_mode_buffer == FINGER_POS_CTRL);
+    injectTick = true;
+    App_Poll();
+    CHECK(sent == 4 && writes == 1);
+    App_Poll();
+    CHECK(writes == 2 && sent == 4);
+    App_Poll();
+    CHECK(sent == 5 && !f.orderingFault);
+#if defined(TEST_CAN_PRESSURE)
+    mailboxBusy = true;
+    for (unsigned i = 0; i < CAN_FIFO_SIZE - 1; ++i)
+        CHECK(CAN_Queue_Push(&can_tx_queue, &ping));
+    CHECK(App_OnCanRx(&ping));
+    App_Poll();
+    CHECK(hand_control.status.warnings == HAND_WARN_CAN_TX_DROP && !hand_control.fault);
+    CHECK(sent == 5 && !stops && !zeroWrites);
+    for (unsigned i = 0; i < 60; ++i) {
+        tick();
+        App_Poll();
+        App_Poll();
+    }
+    CHECK(hand_control.status.error == HAND_ERROR_CAN_TX && sent == 5 && zeroWrites == 1);
+    mailboxBusy = false;
+    App_Poll();
+    CHECK(sent == 6 && lastId == 100 && CAN_Queue_IsFull(&can_tx_queue));
+    CHECK(lastFrame.data[3] == HAND_WARN_CAN_TX_DROP && !f.orderingFault);
+    return 0;
+#elif defined(TEST_BUS_OFF)
+    busOff = true;
+    tick();
+    App_Poll();
+    CHECK(writes == 2 && zeroWrites == 1 && sent == 5 && hand_control.status.state == HAND_HALTED);
+    CHECK(hand_control.status.error == HAND_ERROR_CAN_BUS_OFF && !f.orderingFault);
+    return 0;
+#endif
+    if (HAND_COMM_MODE_MASK) {
+        corrupt = true;
+        tick();
+        App_Poll();
+        CHECK(hand_control.comm.pending && !quietCalls && writes == 2);
+        CHECK(App_OnCanRx(&ping));
+        f.now += 500;
+        App_Poll();
+        CHECK(sent == 5 && hand_control.comm.quietUs >= 500);
+        corrupt = false;
+        tick();
+        App_Poll();
+        CHECK(writes == 3 && hand_control.comm.recoveryCount == 1 && !quietCalls);
+        App_Poll();
+        CHECK(sent == 6 && lastId == 101 && lastFrame.data[3] == 9 && lastFrame.data[0] == 0);
+        corrupt = true;
+        tick();
+        App_Poll();
+        CHECK(hand_control.comm.pending && writes == 3 && !quietCalls);
+        tick();
+        App_Poll();
+        CHECK(lastId == 100 && lastFrame.data[0] == HAND_HALTED && lastFrame.data[5] == 13);
+        CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_COMM_CONSECUTIVE && lastFrame.data[3] == 9);
+        CHECK(sent == 7 && writes == 3 && zeroWrites == 1 && quietCalls == 1 && !f.orderingFault);
+        CHECK(hand_control.comm.windowErrors == 3 && hand_control.zeroCurrentMask == 511);
+        return 0;
+    }
+
+    CAN_Frame sub = {CANID_SETTING_RESP_FINGER_STATE, 8, {1, 100}};
+    CHECK(App_OnCanRx(&sub));
+    App_Poll();
+    for (unsigned i = 0; i < 19; ++i)
+        App_OnReportTick();
+    App_Poll();
+    CHECK(sent == 5);
+    CHECK(finger_report[0].finger_state.tick_count == 19);
+    CHECK(!finger_report[0].joint_state.enabled && !finger_report[1].finger_state.enabled);
+    App_OnReportTick();
+    button = true;
+    App_Poll();
+    CHECK(finger_report[0].finger_state.tick_count == 0);
+    CHECK(sent == 6 && lastId == CANID_FINGER_STATE_RESP && hand_error_code == 1);
+    CHECK(!stops && enabled_mask() == 511);
+    CHECK(lastFrame.data[5] == HAND_WARN_BUTTON && !lastFrame.data[7]);
+    CAN_Frame clear = {CANID_CLEAR_WARNING, 1, {CAN_CLEAR_HAND_WARNING}};
+    CHECK(App_OnCanRx(&clear));
+    App_Poll();
+    CHECK(!hand_control.status.warnings);
+    marker.dlc = 1;
+    CHECK(App_OnCanRx(&marker));
+    App_Poll();
+    CHECK(hand_control.status.warnings == HAND_WARN_CAN_INVALID);
+    CHECK(App_OnCanRx(&clear));
+    App_Poll();
+    rejectTx = true;
+    CHECK(App_OnCanRx(&ping));
+    App_Poll();
+    CHECK(sent == 8 && !stops && hand_error_code == 3);
+    CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_HALTED);
+    CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_CAN_TX && dxl_u16(lastFrame.data+6) == 0x0e00);
+    CHECK(stage == 7 && hand_control.status.state == HAND_HALTED && enabled_mask() == 511);
+    CHECK(zeroWrites == 1 && !f.orderingFault);
+    CAN_Frame event = lastFrame;
+    rejectTx = false; /* ID 100 was lost, the master can query repeatedly. */
+    for (uint32_t id = 1; id <= 15; ++id) {
+        diagFrame = (CAN_Frame){id, 8, {7,2,3,4,5,6,7,8}};
+        haveFrame = true;
+        App_Poll();
+    }
+    tick();
+    CHECK(App_OnCanRx(&marker));
+    diagFrame = (CAN_Frame){0, 1, {0}};
+    haveFrame = true;
+    App_Poll();
+    CHECK(sent == 8 && writes == 2);
+    for (unsigned i = 0; i < 2; ++i) {
+        diagFrame = (CAN_Frame){0, i ? 8 : 0, {0}};
+        haveFrame = true;
+        App_Poll();
+        CHECK(lastId == CANID_PING_RESP && !memcmp(lastFrame.data, event.data, 8));
+    }
+    CHECK(sent == 10 && writes == 2 && zeroWrites == 1 && !stops && !f.orderingFault);
+    CHECK(enabled_mask() == 511 && hand_control.fault == HAND_CAN_TX);
+    return 0;
+}
