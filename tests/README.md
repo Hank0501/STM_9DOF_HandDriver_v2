@@ -2,33 +2,98 @@
 
 ## 離線回放
 
-機器手使用相鄰的 `../../Lib/XM430_STM_Library`，本次離線驗證配對為庫 `14d42a3` 與機器手程式 `ce70746`。Keil 工程檔從 `MDK-ARM` 目錄解析，因此它的相對路徑會多一層 `../`。韌體建置排除兩個專案的 `tests` 目錄。
+本版的 [XM430 容錯、CAN 解碼與上板驗收](XM430_faults.md) 列出預設值、測試模式和調整順序。需搭配含 `DXL_Diag.rxStopResult` 的相鄰庫，重建全部 C 檔。
 
-Keil 工程須包含 `dxl_bus.c`、`dxl_instruction.c`、`dxl_protocol2.c`、`dxl_port_stm32.c`、`xm430.c` 與手部的 [hand_feedback.c](../Core/Src/hand_feedback.c)、[hand_control.c](../Core/Src/hand_control.c)。移除舊的 `my_dynamixel.c`、`xm430_bus.c`。所有檔案採用一致的容量設定，手部至少需要 `DXL_MAX_DEVICES >= 9` 和 `DXL_MAX_DATA >= 10`。
+[專案架構與修改指南](../README.md) 說明模組分工、CAN 格式及控制公式。此處記錄可重跑的離線測試和板上驗證方式。
 
-安裝附 newlib 的 Arm GNU Toolchain 與 Python。從機器手專案根目錄執行以下命令。若編譯器不在 PATH，兩個測試程式皆接受 `--cc` 加上執行檔的完整路徑。
+使用相鄰的 `../../Lib/XM430_STM_Library`。最初回放基準使用庫 `8c30360` 和機器手 `fd76c7f` 加上已確認的 `max_stall` 最大值修正及 N-mm 註解更正。Keil 工程檔從 `MDK-ARM` 目錄解析，相對路徑會多一層 `../`。韌體排除兩個專案的 `tests` 目錄。所有來源須採一致的 DXL 容量設定，手部需要 `DXL_MAX_DEVICES >= 9` 和 `DXL_MAX_DATA >= 10`。
+
+安裝附 newlib 的 Arm GNU Toolchain 與 Python，從機器手專案根目錄執行。三支腳本都接受 `--cc` 加編譯器完整路徑。回放的浮點位元基準使用 Arm GNU 15.3.Rel1（GCC 15.3.1），Cortex-M4、`-O2`、`-mfpu=fpv4-sp-d16`、`-mfloat-abi=hard`、`-fshort-enums`、`-funsigned-char`。
 
 ```sh
 python -m pip install unicorn==2.1.4 pyelftools==0.32
+python tests/run_replay.py
 python tests/run_phase5.py
-python ../../Lib/XM430_STM_Library/tests/run_arm.py
+python -B ../../Lib/XM430_STM_Library/tests/run_arm.py
 ```
 
-`test_control.c` 使用實際的控制排程、回饋換算、力投影和 XM430 通訊庫。模擬 HAL 提供時間、UART 事件和九軸回覆，測試計算函式會注入逾時與故障。涵蓋 Standard、Fast、混合韌體、未知型號、部分軸失聯、試讀失敗、CRC 錯誤、Alert、漏拍、時間回捲、CAN 故障通知、無效電流、停扭矩確認及故障鎖定。中斷延遲、CAN 硬體負載、機構與真實控制運算耗時仍需在板上測量。
+| 執行項目 | 檢查內容 |
+|---|---|
+| [run_replay.py](run_replay.py) 的 firmware C link | 核對 Keil 兩份工程清單、重複來源與遺漏模組。使用實際 HAL 與庫交叉編譯並連結清單中的 C 檔。檢查 6 個 HAL callback 和 30 個全域 Watch 物件。CAN 分派、編解碼及回報計時另用 `My_App`、`My_Hand`、`My_CANBus` 三個目錄進行語法檢查。通用 CAN 佇列、單指與兩個生成器各自脫離板級 HAL 編譯。未組譯 Keil 啟動檔，產物僅供連結檢查 |
+| [test_replay.c](test_replay.c) | 使用實際控制器、模擬九軸回饋和 CAN 命令，覆蓋 RX 0～15、TX 101～105、訂閱時點、位控、力控、混合模式、軌跡啟停、無效首點、反向背隙、最大停滯量與佇列滿。檢查 256 個無號編碼、半格四捨五入與上下限。`check_report_controls` 覆蓋 10/20 Hz 混合訂閱、遮罩切換、重新訂閱、到期順序及佇列滿後的計數。`check_finger_tuning` 重排手指，檢查各指的參數綁定、模式切換保留手調增益及重新初始化恢復預設值 |
+| [test_can.c](test_can.c) | 使用實際 [main.c](../Core/Src/main.c)，僅在測試編譯時將韌體入口重新命名。以 RAM 模擬計時器，檢查六個 callback、TIM6 排程起點、UART 事件、PA0、Filter Bank、每次 IRQ 上限、標準資料框、丟棄延伸及遠端框、故障輪詢與 UART 安靜取樣、TX Header、RX 滿或硬體讀取失敗時的停用通知 |
+| [run_phase5.py](run_phase5.py) 的 [test_control.c](test_control.c) | 使用實際排程、回饋及 DXL 通訊，替代計算函式注入 CRC、逾時、Alert、UART、漏拍、無效電流與 CAN 錯誤。涵蓋 Standard、Fast、混合韌體、未知型號、部分失聯、首次故障、摘要與停扭矩確認。另測 `Finger_UpdateJoint` 的首次回授、一般差分、低通濾波與 ESO 初值 |
+| [test_app.c](test_app.c) | 實作 [app_port.h](../My_App/app_port.h) 的板級服務，透過 App 事件與九顆模擬馬達執行實際 App，檢查開機順序、`app_can` 與 `hand_control` 的指標綁定、`finger_report` 計數、控制優先、每次 RX 4 筆與 TX 3 筆上限、傳送中插入 TIM6、TIM7 訂閱、按鍵紀錄、CAN TX 失敗到停機的順序 |
+| [test_recovery.c](test_recovery.c) 與 `test_app.c` 額外組態 | 實際 DXL 交易加故障注入。驗證單次 CRC、Timeout、第二次連續失敗、滑動窗口、計時回捲、晚到資料、DMA 停收失敗、恢復速度、零電流與備援、開機失敗、故障 Ping。一般應用與容錯組態分開編譯 |
+| 庫的 run_arm.py | 執行原庫提供的 protocol、port、objects、bus、feedback、xm430、capacity 七組測試 |
+
+### 架構調整與驗證紀錄
+
+每階段都用當時的 Keil 清單執行 C 編譯連結、控制與 CAN 回放及控制故障測試。表內數目包含 HAL 與 XM430 庫的 C 檔。後續新增的 App、CAN 介面與完整寫入封包測試列於最終階段。
+
+| 階段 | 變更 | C 檔數 | 離線結果 |
+|---|---|---:|---|
+| 0 | 保存原始控制與封包基準 | 38 | 通過 |
+| 1 | 搬移 hand_control 和 hand_feedback、更新路徑 | 38 | 通過 |
+| 2 | 分離 App、板級事件和通用 CAN 收發 | 41 | 通過 |
+| 3 | 分離 CAN 編解碼、訂閱及手部命令 | 44 | 通過 |
+| 4 | 分離單指、手型、整手運算與電流轉換 | 49 | 通過 |
+| 5 | 分離 XM430 操作及故障處置，加入整合測試 | 51 | 通過 |
+| 後續調整 | 無號 unit byte、板級服務及中斷回歸 main.c、App 介面與命名整理 | 49 | 通過 |
+| 共用型別及回報方案 B | `hand_types.h` 集中前置宣告，拆出 `app_report.c`，分開 CAN 操作與每指回報狀態 | 50 | 通過 |
+| 手指與整手分工 | 手指模型、FK、參數與單指初始化移入 `My_Finger`。整手運算、扭矩轉電流集中到 `hand_control.c` | 49 | 通過 |
+
+Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較。52 輪控制中間值、九軸目標、52 筆 41-byte Goal Current 寫入封包及其回傳碼、19 筆 CAN 回報的資料欄共 37,592 bytes，結果一致。
+
+板級調整另比對 37,540 bytes，包含相同的控制值、XM430 寫入封包與 CAN 回覆資料，未再列入 52 筆函式回傳碼。唯一差異為 6 個已完成關節的 ID 103 B2 從 127 變為 255。ID 102 B3 與 ID 103 B5 在此回放為零，另以 0～255 的所有編碼逐一測試。控制與 XM430 寫入摘要不變。原有號 CAN 累計摘要 `0xbb810813` 已依預期的 6 個 byte 差異更新。
+
+回報方案 B 和後續手指與整手分工調整，各自以該次修改前的工作目錄快照為對照，使用相同輸入與既有摘要。兩次額外比對均得到下列結果。日常測試不依賴舊版目錄。
+
+- 52 輪控制結果、52 筆 XM430 寫入封包及 19 筆 CAN 資料欄共 37,540 bytes，逐 byte 相同。
+- 在模擬器中執行 1,000 個 TIM7 tick，混合不同頻率、遮罩切換、零頻率及略過部分前景輪詢。逐 tick 比對三指各三類的啟用狀態、頻率、計數，以及 174 筆輸出的產生時點、ID、DLC、資料和總筆數，共 83,962 bytes，逐 byte 相同。
+
+手指與整手分工調整另做以下一次性驗證。
+
+- 比對三指的十組控制參數、ESO 係數、週期、兩種爬升速率、低通係數、零點和每指 100 組 FK 結果，共 4,392 bytes，逐 byte 相同。
+- 在 Cortex-M4 模擬器中，於兩次位控計算之間直接寫入 `thumb_sys.controller.K_d[0]`。固定命令為 0.1 rad，增益從 650 改為 700 後，`org_control_law[0]` 從 65 變成 70。切換到 Idle 再回到位控仍為 700，重新執行 `Hand_InitControllers` 才恢復 650。
+- `My_Finger`、`My_Hand` 與 `My_App/app*.h` 共 18 個標頭各自作為第一個標頭通過編譯檢查。四個 `My_App` 來源檔都沒有引入 `main.h` 或板級周邊標頭。以 Arm GCC 的 DWARF 檢查 Keil 設定中的 19 筆 Watch 表達式，均可對應到變數與欄位。Keil AXF、Watch 實際顯示與中斷時序仍需上板確認。
+
+每次執行 [test_replay.c](test_replay.c) 會重新檢查以下 FNV-1a 32 位摘要，並個別檢查 CAN ID、DLC、筆數與順序。
+
+| 基準 | 預期摘要 |
+|---|---|
+| 每輪角度、速度、扭矩、位置命令、ESO、投影力、警告、插值狀態及九軸 mA | `0xc00571b0` |
+| 上述摘要繼續累計 19 筆 CAN 資料欄 | `0x1d3e8513` |
+| 52 筆 XM430 寫入封包，含 ID、原始電流與 CRC | `0xd0a0a037` |
+
+失敗時先看 `CHECK` 行號、工具鏈、輸入與是哪一類摘要不同。不同編譯器或數學庫可能改變浮點末位。更新基準前，應確認差異來自預期的行為變更。離線驗證不代表實機達到時序要求。
+
+### Arm GCC 建置比較
+
+用上述選項保留控制相關 IRQ，採相同的 C 檔連結方法比較。單位為 bytes。此表用於查看重構造成的相對差異，實際 Keil 映像需另看 AXF 與 map 檔。
+
+| GNU size 欄位 | 重構前 | Phase 5 | 板級調整後 | 回報方案 B | 手指與整手分工後 |
+|---|---:|---:|---:|---:| ---: |
+| text | 49,748 | 48,836 | 48,828 | 48,852 | 49,096 |
+| data | 35,304 | 35,224 | 35,224 | 35,224 | 35,232 |
+| bss | 6,876 | 6,976 | 6,968 | 6,972 | 6,972 |
+| data + bss | 42,180 | 42,200 | 42,192 | 42,196 | 42,204 |
+
+回報方案 B 讓 `AppCanContext.reports` 指向 `finger_report`，靜態 RAM 增加 4 bytes。手指與整手分工後，每個 `FingerSystem` 新增一個指向唯讀 `FingerTuning` 的指標。依本次 GNU size 結果，靜態 RAM 合計增加 8 bytes，`text` 增加 244 bytes。`-fstack-usage` 顯示五版最大單一函式堆疊框架都在 `getInverseDynamics`，最初為 928 bytes，後四版均為 920 bytes。此數字未累加整條呼叫鏈或中斷堆疊，上板仍要量測堆疊高水位。
 
 ## 啟動與上板條件
 
 正式韌體開機會設定馬達並自動啟用扭矩。先固定機構、移除負載，準備獨立停機手段。原本 PA0 按鍵仍只記錄狀態。通訊失效時馬達可能保持前次輸出，停扭矩也可能使負載掉落。
 
 1. 確認 TIM2 持續以 1 MHz 計數，TIM6 為 1,700 µs，CAN1 為 100 kbit/s，Keil 的堆疊保留 4 KiB。重新生成 CubeMX 後核對庫路徑與新增的來源檔。
-2. `Hand_Prepare` 在共用的 250 ms 期限內逐顆 Ping 並讀取設定，確認型號為 XM430-W350 或 W210、Status Return Level 為 1 或 2。預設全數支援 Fast 才選 Fast，否則選 Standard。寫入設定前以選定模式試讀實際的九軸資料。若要量測標準模式，將 `HAND_TRY_FAST_SYNC_READ` 設為 `false` 後重建。試讀失敗會鎖定，控制中不會重試或切換模式。
-3. 啟動時所有軸須已關閉扭矩、限流值有效、Drive Mode 的 Torque On by Goal Update 位元為零。僅在有差異時設定電流模式及 Return Delay Time，逐軸讀回設定與零電流目標。改變模式後重讀限流值。設定與啟用階段每次通訊的逾時為 10 ms。參考 [ROBOTIS XM430 控制表](https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/#operating-mode11)。若零目標無法讀回，不會繼續啟動。
+2. `Hand_Prepare` 在共用的 250 ms 期限內逐顆 Ping 並讀取設定，確認型號為 XM430-W350 或 W210、Status Return Level 為 1 或 2。預設全數支援 Fast 才選 Fast，否則選 Standard。寫入設定前以選定模式試讀實際的九軸資料。若要量測標準模式，將 [app.c](../My_App/app.c) 的 `HAND_TRY_FAST_SYNC_READ` 設為 `false` 後重建。試讀失敗會鎖定，控制中不會重試或切換模式。
+3. 啟動時所有軸須關閉扭矩。若 MCU 單獨重設後仍有已啟用的軸，僅對確認為電流模式、零目標且已通過其餘檢查的軸先關扭矩並讀回。限流值必須有效、Drive Mode 的 Torque On by Goal Update 位元為零。僅在有差異時設定電流模式及 Return Delay Time，逐軸讀回設定與零電流目標。改變模式後重讀限流值。設定與啟用階段每次通訊的逾時為 10 ms。參考 [ROBOTIS XM430 控制表](https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/#operating-mode11)。若零目標無法讀回，不會繼續啟動。
 4. 逐軸確認扭矩啟用，等待完成後以新回饋重設濾波與觀測器初值，再啟動 TIM6。正常控制維持角度差分與低通濾波，`cur_vel_list` 另保留馬達回報的 rpm。
 5. 用邏輯分析儀核對 TIM6 到期、USART6 TX、PD15 切向、最後一包回覆與寫入 TC。分別量測位置、力、混合模式與 CAN 高負載，檢查最壞耗時、漏拍與堆疊水位。模擬測試無法證明硬即時上限。
 
 ## 回饋與群組順序
 
-[main.c](../Core/Src/main.c) 以關節順序建立 `hand.group`。每筆讀取由 `Hand_ReadFeedback` 呼叫 `DXL_SyncReadBlock`，從 126 讀每顆 10 bytes，輸出共 90 bytes。各列偏移量 0、2、6 分別對應電流、速度、位置，欄位定義在 [hand_feedback.h](../Core/Inc/hand_feedback.h)。改變控制狀態組合時一併檢查讀取長度、偏移、單位與時間預算。
+[Hand_Attach](../My_Hand/hand_xm430.c) 依 [axes 表](../My_Hand/hand_model_08.c) 建立 `hand_control.group`。每筆讀取由 [Hand_ReadFeedback](../My_Hand/hand_xm430.c) 呼叫 `DXL_SyncReadBlock`，從 126 讀每顆 10 bytes，輸出共 90 bytes。各列偏移量 0、2、6 分別對應電流、速度、位置，每軸長度在 [hand_xm430.h](../My_Hand/hand_xm430.h) 設定，回授欄位定義在 [hand_feedback.h](../My_Hand/hand_feedback.h)。改變控制狀態組合時一併檢查讀取長度、偏移、單位與時間預算。
 
 | 群組索引與遮罩位元 | 目前 ID | 對應關節 |
 | --- | --- | --- |
@@ -36,11 +101,23 @@ python ../../Lib/XM430_STM_Library/tests/run_arm.py
 | 3、4、5 | 4、5、6 | 食指 MCP、PIP、DIP |
 | 6、7、8 | 7、8、9 | 中指 MCP、PIP、DIP |
 
-`hand.frame` 只在整筆讀取成功後更新。讀取失敗時，偵錯器仍可能顯示上一筆有效值。先看 `hand.readDiag.result` 和 `hand.fault`。控制迴圈不會拿失敗的讀取結果產生下一筆電流命令。
+`hand_control.frame` 只在整筆讀取成功後更新。讀取失敗時，偵錯器仍可能顯示上一筆有效值。先看 `hand_control.readDiag.result` 和 `hand_control.fault`。控制迴圈不會拿失敗的讀取結果產生下一筆電流命令。
+
+## 回報及 Watch 驗證
+
+在 [Keil 設定](../MDK-ARM/Hand_driver_v2.uvoptx) 的 Watch 2 展開 `finger_report`。三個索引依序為拇指、食指、中指。可在模擬測試的 [check_report_controls](test_replay.c) 對照下表。輸入採十進位 CAN ID 與資料值。
+
+| ID 與前兩個 byte | 監控項目 | 預期結果 |
+|---|---|---|
+| 12，`1 10` | `finger_report[0].finger_state` | 10 Hz，200 tick 到期，入列 ID 102 |
+| 13，`2 20` | `finger_report[1].joint_state` | 20 Hz，100 tick 到期，依關節順序入列 3 筆 ID 103 |
+| 14，`4 10` | `finger_report[2].sensor_pose` | 10 Hz，200 tick 到期，依序入列 ID 104、105 |
+
+每項都可查看 `enabled`、`frequency_hz` 與 `tick_count`。同類型設定會覆蓋該類整個遮罩。未選中時只關閉計數，重新選中會從零開始。三類同時到期時，先入列手指，再入列關節，最後入列感測器姿態。每輪前景最多送出 3 筆，入列和實際傳送的時間可能不同。
 
 ## 時間與故障診斷
 
-下表為 [hand_control.h](../Core/Inc/hand_control.h) 的**初始測試預算**。以本輪 TIM6 預定時間為起點，晚進入主迴圈會直接縮短可用時間。
+下表為 [hand_control.h](../My_Hand/hand_control.h) 的**初始測試預算**。以本輪 TIM6 預定時間為起點，晚進入主迴圈會直接縮短可用時間。
 
 | 階段 | 分配 | 相對期限 |
 | --- | ---: | ---: |
@@ -49,23 +126,24 @@ python ../../Lib/XM430_STM_Library/tests/run_arm.py
 | 電流寫入與方向切換 | 180 µs | 1,630 µs 前完成 |
 | 額外餘裕 | 70 µs | 1,700 µs 到下一輪 |
 
-在偵錯器查看 `main.c` 的 `hand` 和 `dxl`。
+在偵錯器查看 [app.c](../My_App/app.c) 的 `hand_control` 與 [main.c](../Core/Src/main.c) 的 `dxl`。`hand_control.bus` 指向同一個匯流排。首次故障快照由 [hand_fault.c](../My_Hand/hand_fault.c) 保存。
 
 | 欄位 | 判讀方式 |
 | --- | --- |
-| `hand.readMode` | 本次啟動選定的 `DXL_STANDARD` 或 `DXL_FAST` |
-| `hand.group.members[i]->info` | 實際 ID、型號與韌體，需確認 `myServoList[i].identified` |
-| `hand.frame.axis[i]` | 同一筆回饋的原始值與 `current_mA`、`velocity_rpm`、`position_deg` |
-| `goal_current_list[i]` | 控制器計算的目標電流，實際發送結果另見 `hand.writeDiag` |
-| `hand.sequence / consumed / completed / missed` | 預定輪次、已取走輪次、成功輪數及跳過輪數 |
-| `hand.latenessUs / readUs / computeUs / writeUs / elapsedUs / maxElapsedUs` | 排程延遲、各段耗時、已執行部分耗時，以及跑到寫入階段的最長整輪耗時 |
-| `hand.readDiag / writeDiag` | 該輪各自的交易結果。正常九軸讀取的 receivedMask 為 `0x01FF` |
-| `hand.fault / result / faultDiag / startupId` | 首次鎖定原因、結果碼、鎖定時最近一筆交易與啟動時處理的軸。故障停扭矩不覆寫此快照 |
-| `hand.torqueOnMask / stopAttempted / stopSent / torqueOffMask` | 啟動已確認的軸、是否嘗試停扭矩、是否已向完整九軸送完群組停扭矩、已讀回扭矩關閉的軸 |
-| `hand.hardwareStatusMask` | 有效的 `hand.hardwareStatus[i]` 遮罩。僅於 Alert 且嘗試停扭矩後讀取 |
+| `hand_control.readMode` | 本次啟動選定的 `DXL_STANDARD` 或 `DXL_FAST` |
+| `hand_control.group.members[i]->info` | 實際 ID、型號與韌體，需確認 `myServoList[i].identified` |
+| `hand_control.frame.axis[i]` | 同一筆回饋的原始值與 `current_mA`、`velocity_rpm`、`position_deg` |
+| `goal_current_list[i]` | 控制器計算的目標電流，實際發送結果另見 `hand_control.writeDiag` |
+| `hand_control.sequence / consumed / completed / missed` | 預定輪次、已取走輪次、成功輪數及排程漏拍數。容錯略過另查 `comm` |
+| `hand_control.latenessUs / readUs / computeUs / writeUs / elapsedUs / maxElapsedUs` | 排程延遲、各段耗時、已執行部分耗時，以及跑到寫入階段的最長整輪耗時 |
+| `hand_control.readDiag / writeDiag` | 該輪各自的交易結果。正常九軸讀取的 receivedMask 為 `0x01FF` |
+| `hand_control.fault / result / faultDiag / startupId` | 首次鎖定原因、結果碼、鎖定時最近一筆交易與啟動時處理的軸。故障停扭矩不覆寫此快照 |
+| `hand_control.torqueOnMask / stopAttempted / stopSent / torqueOffMask` | 啟動已確認的軸、是否進入停機處置、是否已向完整九軸送完群組停扭矩、已讀回扭矩關閉的軸 |
+| `hand_control.zeroAttempted / zeroCurrentSent / zeroCurrentMask / fallbackUsed` | 是否嘗試零電流、群寫傳輸完成、已確認零目標軸、是否轉入關扭矩備援 |
+| `hand_control.hardwareStatusMask` | 有效的 `hand_control.hardwareStatus[i]` 遮罩。僅於 Alert 且嘗試停扭矩後讀取 |
 
-九軸讀取的指令封包為 23 bytes。Standard 的接收下限為 189 bytes，可能因填充增加。Fast 的合併回覆為 134 bytes。Standard 在中途失敗時可由 `receivedMask` 找出已通過的軸，Fast 整包失敗時遮罩為零。若 `startupId` 非零，單顆交易的裝置錯誤在 `faultDiag.deviceError[0]`。群組交易則按上表查 `faultDiag.deviceError[i]`。後續故障處置會更新 `dxl.diag`，請優先保存 `hand.faultDiag`。
+九軸讀取的指令封包為 23 bytes。Standard 的接收下限為 189 bytes，可能因填充增加。Fast 的合併回覆為 134 bytes。Standard 在中途失敗時可由 `receivedMask` 找出已通過的軸，Fast 整包失敗時遮罩為零。若 `startupId` 非零，單顆交易的裝置錯誤在 `faultDiag.deviceError[0]`。群組交易則按上表查 `faultDiag.deviceError[i]`。後續故障處置會更新 `dxl.diag`，請優先保存 `hand_control.faultDiag`。
 
 ## 故障停機
 
-故障後主迴圈不再產生正常命令。若前一筆傳輸需復原，先等待 DMA 停止及 UART 接收端連續安靜 6 ms，等待上限 15 ms，這兩個值也需實測。只有匯流排可用時才發送群組停扭矩，再逐軸讀回，必要時個別補送停扭矩。若啟動探測中斷，會嘗試重新辨識尚未確認的軸，僅對已辨識的 XM430 送停扭矩。部分群組即使送完，`stopSent` 仍為 `false`。`torqueOffMask` 維持原九軸順序。恢復通訊只用於故障處置。若 `torqueOffMask` 未達 `0x01FF`，無法確認所有軸已停扭矩。故障排除後須人工重設，不會自動重啟控制。
+致命錯誤鎖定後停止控制，完成停機處置才進入 CAN 診斷。匯流排需復原時，`Board_BusQuiet()` 每次要求 UART 與 DMA 停止且觀察到連續 6 ms 安靜，單次等待上限 15 ms。兩個值仍需實測。已啟動的系統優先寫入 0 mA 並逐顆讀回目標，失敗時嘗試停扭矩。啟動探測中斷時僅對已辨識的 XM430 嘗試停扭矩。請分別核對 `zeroCurrentMask`、`torqueOffMask`，詳見[停機結果及波形驗收](XM430_faults.md)。故障排除後須人工 Reset。
