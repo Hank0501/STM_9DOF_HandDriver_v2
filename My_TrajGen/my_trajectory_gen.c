@@ -8,9 +8,7 @@ bool firstSectionUpdate(TrajectoryInterpolator *traj_intp, const TrajectoryPoint
     if (!pop_result || first_point.time <= 0.0f)
     {
         // No first trajectory point or invalid first trajectory point
-        traj_intp->queue.count = 0;
-        traj_intp->queue.head = 0;
-        traj_intp->queue.tail = 0;
+        Traj_ClearQueue(&traj_intp->queue);
         traj_intp->traj_progress = 0.0f;
         return false;
     }
@@ -82,9 +80,7 @@ void jointCmdGeneration(TrajectoryInterpolator *traj_intp, const float delta_t)
             traj_intp->queue_is_enabled = false;
 
             // 直接清空queue
-            traj_intp->queue.head = 0;
-            traj_intp->queue.tail = 0;
-            traj_intp->queue.count = 0;
+            Traj_ClearQueue(&traj_intp->queue);
 
             traj_intp->q_cmd = traj_intp->end_point.pos;
             traj_intp->q_dot_cmd = 0.0f;
@@ -264,4 +260,31 @@ bool TrajectoryQueue_IsEmpty(TrajectoryQueue *traj_queue)
 bool TrajectoryQueue_IsFull(TrajectoryQueue *traj_queue)
 {
     return traj_queue->count == TRAJ_FIFO_SIZE;
+}
+
+bool Traj_Enqueue(TrajectoryInterpolator *traj, const TrajectoryPoint *point)
+{
+    if (!TrajectoryQueue_Push(&traj->queue, point))
+        return false;
+    traj->final_time = point->time;
+    return true;
+}
+
+void Traj_ClearQueue(TrajectoryQueue *queue)
+{
+    queue->count = queue->head = queue->tail = 0;
+}
+
+void Traj_Cancel(TrajectoryInterpolator *traj)
+{
+    Traj_ClearQueue(&traj->queue);
+    traj->traj_progress = 0.0f;
+    traj->queue_is_enabled = false;
+}
+
+void Traj_HoldCommand(TrajectoryInterpolator *traj)
+{
+    Traj_ClearQueue(&traj->queue);
+    traj->end_point = (TrajectoryPoint){.pos = traj->q_cmd, .time = traj->cur_time};
+    traj->queue_is_enabled = false;
 }

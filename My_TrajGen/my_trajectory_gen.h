@@ -1,3 +1,6 @@
+#ifndef MY_TRAJECTORY_GEN_H
+#define MY_TRAJECTORY_GEN_H
+
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -56,3 +59,9 @@ bool TrajectoryQueue_Push(TrajectoryQueue *traj_queue, const TrajectoryPoint *tr
 bool TrajectoryQueue_Pop(TrajectoryQueue *traj_queue, TrajectoryPoint *traj_point);
 bool TrajectoryQueue_IsEmpty(TrajectoryQueue *traj_queue);
 bool TrajectoryQueue_IsFull(TrajectoryQueue *traj_queue);
+bool Traj_Enqueue(TrajectoryInterpolator *traj, const TrajectoryPoint *point);
+void Traj_ClearQueue(TrajectoryQueue *queue);
+void Traj_Cancel(TrajectoryInterpolator *traj);
+void Traj_HoldCommand(TrajectoryInterpolator *traj);
+
+#endif
