@@ -35,6 +35,20 @@
 // Structure declaration
 // ==================================================================================================================== //
 
+/* Per-joint defaults, copied to the writable controller at initialization. */
+typedef struct {
+    float K_d[MAX_JOINT_NUM];
+    float D_d[MAX_JOINT_NUM];
+    float G_i[MAX_JOINT_NUM];
+    float ffd_acc[MAX_JOINT_NUM];
+    float ffd_vel[MAX_JOINT_NUM];
+    float Ipos_offset[MAX_JOINT_NUM];
+    float Ineg_offset[MAX_JOINT_NUM];
+    float bl_current[MAX_JOINT_NUM];
+    float bl_cycle[MAX_JOINT_NUM];
+    float bl_ang[MAX_JOINT_NUM];
+} FingerTuning;
+
 // Structure for the finger controller, it's
 //    (1). Contact force controller when it's in manipulation mode.
 //    (2). Position controller when it's in reaching mode.
