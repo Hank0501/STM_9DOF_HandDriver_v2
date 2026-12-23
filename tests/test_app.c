@@ -222,8 +222,17 @@ int main(void)
     CHECK(writes == 2 && zeroWrites == 1 && sent == 5 && hand_control.status.state == HAND_HALTED);
     CHECK(hand_control.status.error == HAND_ERROR_CAN_BUS_OFF && !f.orderingFault);
     return 0;
-#endif
-    if (HAND_COMM_MODE_MASK) {
+#elif defined(TEST_FIRST_CRC)
+    corrupt = true;
+    tick();
+    App_Poll();
+    CHECK(writes == 2 && !hand_control.comm.pending && zeroWrites == 1);
+    CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_HALTED);
+    CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_READ && lastFrame.data[5] == 13);
+    CHECK(hand_control.zeroCurrentMask == HAND_ALL_AXES && !f.orderingFault);
+    return 0;
+#elif defined(TEST_CRC_RECOVERY)
+    {
         corrupt = true;
         tick();
         App_Poll();
@@ -244,12 +253,23 @@ int main(void)
         CHECK(hand_control.comm.pending && writes == 3 && !quietCalls);
         tick();
         App_Poll();
+        uint16_t expected = HAND_ERROR_COMM_CONSECUTIVE;
+        if (HAND_COMM_MAX_CONSECUTIVE_ERRORS == 2) {
+            CHECK(hand_control.comm.pending && hand_control.comm.consecutiveErrors == 2);
+            CHECK(writes == 3 && sent == 6 && !zeroWrites && !quietCalls);
+            /* Two missed reads leave too little time for the next tick.
+             * Poll at the age boundary without injecting a third error. */
+            f.now = hand_control.comm.lastValidFeedbackUs + HAND_COMM_MAX_STALE_US;
+            App_Poll();
+            expected = HAND_ERROR_COMM_STALE;
+        }
         CHECK(lastId == 100 && lastFrame.data[0] == HAND_HALTED && lastFrame.data[5] == 13);
-        CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_COMM_CONSECUTIVE && lastFrame.data[3] == 9);
+        CHECK(dxl_u16(lastFrame.data+1) == expected && lastFrame.data[3] == 9);
         CHECK(sent == 7 && writes == 3 && zeroWrites == 1 && quietCalls == 1 && !f.orderingFault);
         CHECK(hand_control.comm.windowErrors == 3 && hand_control.zeroCurrentMask == 511);
         return 0;
     }
+#endif
 
     CAN_Frame sub = {CANID_SETTING_RESP_FINGER_STATE, 8, {1, 100}};
     CHECK(App_OnCanRx(&sub));

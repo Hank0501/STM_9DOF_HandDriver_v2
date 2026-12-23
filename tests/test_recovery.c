@@ -1,4 +1,4 @@
-/* Opt-in build. Drive real group transactions and simulate line activity
+/* Drive real group transactions and simulate line activity
  * independently of UART DMA completion. No board or motors required. */
 #include "fake_servos.h"
 #include "hand_model_08.h"
@@ -61,6 +61,35 @@ static bool start(bool fast)
 
 int main(void)
 {
+#ifdef TEST_HOLD_LIMIT
+    /* Only the simulated devices need a higher raw Current Limit so the
+     * test can distinguish the skip threshold from the motor limit. */
+    currentLimit = 300;
+    CHECK(start(true));
+    extraCurrent = -500.0f;
+    CHECK(cycle() == HAND_STEP_OK && hand.comm.previousPeakMa == 500.0f);
+    CHECK(hand.comm.previousAllowed);
+    hand.model->fingers[0]->controller.control_mode = FINGER_POS_CTRL;
+    hand.model->fingers[1]->controller.control_mode = FINGER_FORCE_CTRL;
+    corrupt = true;
+    CHECK(cycle() == HAND_STEP_SKIPPED && hand.comm.pending && writes == 2);
+    hand.model->fingers[0]->controller.control_mode = FINGER_IDLE;
+    hand.model->fingers[1]->controller.control_mode = FINGER_IDLE;
+    corrupt = false;
+    extraCurrent = 501.0f;
+    CHECK(cycle() == HAND_STEP_OK && hand.comm.recoveryCount == 1);
+    CHECK(hand.comm.previousPeakMa == 501.0f && !hand.comm.previousAllowed);
+    corrupt = true;
+    CHECK(cycle() == HAND_STEP_FATAL && hand.status.error == HAND_ERROR_SERVO_READ);
+    CHECK(writes == 3 && computes == 3 && !hand.comm.pending && !f.orderingFault);
+
+    extraCurrent = 0;
+    CHECK(start(true));
+    noReply = true;
+    CHECK(cycle() == HAND_STEP_FATAL && hand.readDiag.result == DXL_ERR_RX_TIMEOUT);
+    CHECK(hand.status.error == HAND_ERROR_SERVO_READ && writes == 1 && !hand.comm.pending);
+    return 0;
+#else
     CHECK(start(true));
     uint32_t firstFeedbackUs = hand.comm.lastValidFeedbackUs;
     corrupt = true;
@@ -178,4 +207,5 @@ int main(void)
     DXL_OnUartError(&f.bus, 8u);
     CHECK(cycle() == HAND_STEP_FATAL && hand.result == DXL_ERR_UART && writes == 1);
     return 0;
+#endif
 }

@@ -19,13 +19,22 @@ def run():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hand-control-") as directory:
         sources = sorted(ROOT.glob("My_*/*.c"))
+        # Keep fault-injection scenarios reproducible when the board is retuned.
+        idle = ["-DHAND_COMM_MODE_MASK=1", "-DHAND_COMM_MAX_HOLD_MA=0.0f",
+                "-DHAND_COMM_MAX_CONSECUTIVE_ERRORS=1"]
+        all_modes = ["-DHAND_COMM_MODE_MASK=7", "-DHAND_COMM_MAX_HOLD_MA=500.0f",
+                     "-DHAND_COMM_MAX_CONSECUTIVE_ERRORS=2", "-DHAND_COMM_MAX_STALE_US=4300",
+                     "-DHAND_COMM_ALLOW_TIMEOUT=0"]
         cases = [
             ("control", []), ("app", []),
-            ("app", ["-DHAND_COMM_MODE_MASK=1"]),
+            ("app", ["-DTEST_FIRST_CRC", "-DHAND_COMM_MODE_MASK=0"]),
+            ("app", ["-DTEST_CRC_RECOVERY", *idle]),
+            ("app", ["-DTEST_CRC_RECOVERY", *all_modes]),
             ("app", ["-DTEST_BOOT_FAULT"]),
             ("app", ["-DTEST_CAN_PRESSURE"]), ("app", ["-DTEST_BUS_OFF"]),
             ("recovery", ["-DHAND_COMM_MODE_MASK=3", "-DHAND_COMM_ALLOW_TIMEOUT=1",
-                          "-DHAND_COMM_MAX_HOLD_MA=5.0f"]),
+                          "-DHAND_COMM_MAX_HOLD_MA=5.0f", "-DHAND_COMM_MAX_CONSECUTIVE_ERRORS=1"]),
+            ("recovery", ["-DTEST_HOLD_LIMIT", *all_modes]),
         ]
         for name, policy in cases:
             print("Testing", name, *policy, flush=True)
