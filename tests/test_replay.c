@@ -1,0 +1,337 @@
+/* Replay the original CAN inputs against the actual controller and trajectory code. */
+#include "replay_adapter.h"
+#include "finger_model_08.h"
+#include "my_can_table.h"
+#include "app_can_codec.h"
+#include <math.h>
+#include <string.h>
+
+#define SEND(id, ...) send((CAN_Frame){id, 8, {__VA_ARGS__}})
+static HandFeedback samples;
+/* Original control and motor baselines, Arm GNU 15.3.1 at -O2. CAN uses unsigned unit bytes. */
+static uint32_t trace = 2166136261u;
+static uint32_t packetTrace = 2166136261u;
+
+static void check_current(const uint8_t *tx, uint16_t size)
+{
+    if (size != 41)
+        f.orderingFault = true;
+    for (unsigned i = 0; i < size; ++i)
+        packetTrace = (packetTrace ^ tx[i]) * 16777619u;
+}
+
+/* Hash only named outputs, never pointers, padding or uninitialized fields. */
+static void observe(const void *data, size_t size)
+{
+    const uint8_t *p = data;
+    while (size--)
+        trace = (trace ^ *p++) * 16777619u;
+}
+#define RECORD(x) observe(&(x), sizeof(x))
+
+static void tick(void)
+{
+    Hand_Compute(&hand_control, &samples, goal_current_list);
+    for (int i = 0; i < FINGER_NUM; ++i) {
+        const FingerSystem *s = hand_model_08.fingers[i];
+        const FingerController *c = &s->controller;
+        RECORD(s->finger.cur_q);
+        RECORD(s->finger.cur_q_dot);
+        RECORD(c->tau_d);
+        RECORD(c->p_cmd);
+        RECORD(c->est_z1);
+        RECORD(c->est_z2);
+        RECORD(c->est_z3);
+        RECORD(c->f_cmd_proj);
+        RECORD(c->warning_code);
+        for (int j = 0; j < s->finger.joint_num; ++j) {
+            RECORD(c->traj_intp[j].q_cmd);
+            RECORD(c->traj_intp[j].q_dot_cmd);
+            RECORD(c->traj_intp[j].q_dot2_cmd);
+            RECORD(c->traj_intp[j].traj_progress);
+        }
+    }
+    RECORD(goal_current_list);
+    if (Hand_WriteCurrents(&hand_control, goal_current_list, DXL_TimeoutMs(10)) != DXL_OK)
+        f.orderingFault = true;
+}
+
+static int check_empty(void)
+{
+    FingerController *c = &hand_model_08.fingers[0]->controller;
+    float held[3];
+    SEND(15, 1);
+    for (int j = 0; j < 3; ++j) {
+        TrajectoryInterpolator *t = &c->traj_intp[j];
+        CHECK(!t->queue_is_enabled && t->queue.count == 0);
+        held[j] = t->q_cmd;
+    }
+    SEND(4, 1);
+    for (int j = 0; j < 3; ++j) {
+        CHECK(c->traj_intp[j].queue_is_enabled);
+        CHECK(c->warning_code[j] == WARNING_NO_TRAJ_IN_QUEUE);
+    }
+    tick();
+    for (int j = 0; j < 3; ++j) {
+        TrajectoryInterpolator *t = &c->traj_intp[j];
+        CHECK(!t->queue_is_enabled && t->q_cmd == held[j]);
+        CHECK(t->q_dot_cmd == 0 && t->q_dot2_cmd == 0);
+    }
+    return 0;
+}
+
+static int check_report_controls(void)
+{
+    CAN_Frame tx;
+    AppCan_Init(&app_can, &hand_model_08, &tx_queue, finger_report);
+    CHECK(!finger_report[2].finger_state.enabled);
+    SEND(12, 1, 10);  /* Thumb state at 10 Hz. */
+    SEND(13, 2, 20);  /* Index joints at 20 Hz. */
+    SEND(14, 4, 10);  /* Middle sensor pose at 10 Hz. */
+    CHECK(finger_report[0].finger_state.frequency_hz == 10.0f);
+    CHECK(finger_report[1].joint_state.frequency_hz == 20.0f);
+    CHECK(finger_report[2].sensor_pose.frequency_hz == 10.0f);
+
+    for (int tick_index = 1; tick_index <= 200; ++tick_index) {
+        report_tick();
+        report();
+        if (tick_index == 200)
+            CHECK(pop(&tx) && tx.id == 102 && tx.data[0] == 0);
+        if (tick_index == 100 || tick_index == 200) {
+            for (int j = 0; j < 3; ++j)
+                CHECK(pop(&tx) && tx.id == 103 && tx.data[0] == 1 && tx.data[1] == j);
+        }
+        if (tick_index == 200) {
+            CHECK(pop(&tx) && tx.id == 104 && tx.data[0] == 2);
+            CHECK(pop(&tx) && tx.id == 105 && tx.data[0] == 2);
+        }
+        CHECK(!pop(&tx));
+    }
+
+    /* Each subscription replaces the full mask for just one report type. */
+    report_tick();
+    SEND(12, 6, 50);
+    report_tick();
+    CHECK(!finger_report[0].finger_state.enabled);
+    CHECK(finger_report[0].finger_state.tick_count == 1);
+    CHECK(finger_report[0].finger_state.frequency_hz == 10.0f);
+    CHECK(finger_report[1].finger_state.tick_count == 1);
+    CHECK(finger_report[2].finger_state.tick_count == 1);
+    CHECK(finger_report[1].joint_state.tick_count == 2);
+    CHECK(finger_report[2].sensor_pose.tick_count == 2);
+    SEND(12, 6, 100);
+    CHECK(finger_report[1].finger_state.tick_count == 0);
+    CHECK(finger_report[2].finger_state.frequency_hz == 100.0f);
+
+    /* A failed enqueue still consumes the period of every due finger. */
+    for (int i = 0; i < 20; ++i) report_tick();
+    for (int i = 0; i < CAN_FIFO_SIZE - 1; ++i)
+        CHECK(CAN_Queue_Push(&tx_queue, &(CAN_Frame){0}));
+    CHECK(!AppCan_QueueReports(&app_can, REPORT_FINGER));
+    CHECK(!finger_report[1].finger_state.tick_count && !finger_report[2].finger_state.tick_count);
+    CHECK(finger_report[1].joint_state.tick_count == 22);
+    CAN_Queue_Init(&tx_queue);
+    return 0;
+}
+
+static int check_unit_bytes(void)
+{
+    /* All 256 encoded levels must round-trip, including the upper half. */
+    for (unsigned n = 0; n <= UINT8_MAX; ++n) {
+        float value = n * CAN_UNIT_BYTE_RESOLUTION;
+        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = value});
+        CAN_Frame j = AppCan_EncodeJoint(1, 2, (HandJointState){.progress = value, .stall = 1.0f - value});
+        CHECK(f.id == 102 && f.dlc == 8 && f.data[3] == n);
+        CHECK(j.id == 103 && j.dlc == 8 && j.data[2] == n && j.data[5] == UINT8_MAX - n);
+    }
+
+    const float values[] = {-0.1f, 0.0f, 0.1f, 0.5f, 0.8f, 0.9f, 1.0f, 1.1f};
+    const uint8_t bytes[] = {0, 0, 26, 128, 204, 230, 255, 255};
+    for (size_t i = 0; i < sizeof bytes; ++i) {
+        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = values[i]});
+        CAN_Frame j = AppCan_EncodeJoint(1, 2, (HandJointState){
+            .progress = values[i], .stall = values[i], .warnings = 0x80ff});
+        CHECK(f.data[3] == bytes[i] && j.data[2] == bytes[i] && j.data[5] == bytes[i]);
+        CHECK(j.data[6] == 0xff && j.data[7] == 0x80);
+    }
+    return 0;
+}
+
+/* Defaults belong to the finger, even when a different model reorders the fingers. */
+static int check_finger_tuning(void)
+{
+    HandModel reordered = {.fingers = {&middle_sys, &thumb_sys, &index_sys}};
+    Hand_InitControllers(&reordered);
+    CHECK(thumb_sys.controller.K_d[0] == 650.0f && thumb_sys.controller.D_d[0] == 27.0f);
+    CHECK(index_sys.controller.K_d[0] == 1000.0f && index_sys.controller.D_d[0] == 45.0f);
+    CHECK(middle_sys.controller.K_d[0] == 1100.0f && middle_sys.controller.D_d[0] == 40.0f);
+    CHECK(index_sys.controller.ffd_acc[2] == 0.01f && middle_sys.controller.bl_cycle[0] == 4);
+
+    /* A Watch edit survives mode changes until explicit initialization. */
+    FingerController *c = &thumb_sys.controller;
+    c->K_d[0] = 700.0f;
+    c->control_mode_buffer = FINGER_POS_CTRL;
+    Finger_ApplyMode(&thumb_sys);
+    CHECK(c->control_mode == FINGER_POS_CTRL && c->K_d[0] == 700.0f);
+    c->control_mode_buffer = FINGER_IDLE;
+    Finger_ApplyMode(&thumb_sys);
+    CHECK(c->control_mode == FINGER_IDLE && c->K_d[0] == 700.0f);
+    CHECK(thumb_sys.tuning->K_d[0] == 650.0f);
+    Hand_InitControllers(&reordered);
+    CHECK(c->K_d[0] == 650.0f);
+    return 0;
+}
+
+int main(void)
+{
+    int unit_result = check_unit_bytes();
+    if (unit_result) return unit_result;
+    for (int i = 0; i < FINGER_NUM; ++i)
+        for (int j = 0; j < 3; ++j)
+            samples.axis[3*i+j].position_deg = hand_model_08.fingers[i]->finger.homing_offset[j] + (float)(10+j);
+    CHECK(initialize(&samples));
+    tick();
+    SEND(0, 0);
+    SEND(10, 0, 0, 0xae, 0xd9, 0, 0);
+    SEND(11, 7, 3, 0xfe, 4, 0x80);
+    for (int i = 0; i < FINGER_NUM; ++i) {
+        SEND(1, i, 1);
+        CHECK(hand_model_08.fingers[i]->controller.control_mode == FINGER_IDLE);
+        CHECK(hand_model_08.fingers[i]->controller.stalled_thrld_tau_m == -512.0f);
+    }
+    SEND(2, 7);
+    tick();
+    samples.axis[0].position_deg += 0.5f;
+    tick();
+    FingerController *c = &hand_model_08.fingers[0]->controller;
+    TrajectoryInterpolator *t = &c->traj_intp[0];
+    CHECK(t->q_cmd != hand_model_08.fingers[0]->finger.cur_q[0]);
+    int rc = check_empty();
+    if (rc) return rc;
+    for (int i = 0; i < FINGER_NUM; ++i)
+        for (int j = 0; j < 3; ++j)
+            SEND(3, i, j, 1, 0, 200-j, 0, 0xff, 0xff);
+    SEND(4, 7);
+    tick();
+    CHECK(t->queue_is_enabled && !t->queue.count && t->q_dot_cmd != 0);
+    float before = t->q_cmd;
+    SEND(4, 7);
+    tick();
+    CHECK(t->queue_is_enabled && t->q_cmd > before);
+    for (int k = 0; k < 32; ++k) tick();
+    CHECK(t->q_cmd == 200 * CAN_POS_RESOLUTION && !t->queue_is_enabled);
+    rc = check_empty();
+    if (rc) return rc;
+    SEND(3, 0, 0, 2, 0, 120, 0);
+    SEND(4, 1);
+    tick();
+    tick();
+    before = t->q_cmd;
+    SEND(4, 0);
+    tick();
+    CHECK(t->q_cmd == before);
+    rc = check_empty();
+    if (rc) return rc;
+    /* Mixed position and force control. Select all six wrench components. */
+    SEND(5, 0, 63, 2, 0, 0xff, 0xff, 3, 0);
+    SEND(6, 0, 63, 1, 0, 0xfe, 0xff, 5, 0);
+    SEND(7, 0, 100, 0, 20, 0, 0xf6, 0xff);
+    SEND(8, 0, 0xe8, 3, 0x18, 0xfc, 0, 0);
+    CHECK(c->f_cmd_buffer[3] == 10.0f && c->f_cmd_buffer[4] == -10.0f);
+    CHECK(c->f_cmd_org[3] == 0);
+    SEND(9, 1);
+    SEND(1, 0, 2);
+    SEND(2, 1);
+    for (int k = 0; k < 8; ++k) {
+        samples.axis[k].position_deg += 0.25f;
+        tick();
+    }
+    CHECK(c->control_mode == FINGER_FORCE_CTRL && c->f_ramp_torque.ramping);
+    CHECK(hand_control.fault == HAND_OK);
+    for (unsigned j = 0; j < HAND_AXIS_COUNT; ++j) CHECK(isfinite(goal_current_list[j]));
+    SEND(1, 0, 0);
+    SEND(2, 1);
+    tick();
+    CHECK(!c->f_ramp_torque.ramping && c->f_cmd_org[3] == 0);
+    CHECK(trace == 0xc00571b0u);
+    CHECK(writes == 52 && !f.orderingFault && packetTrace == 0xd0a0a037u);
+    SEND(12, 7, 100);
+    SEND(13, 7, 100);
+    SEND(14, 7, 100);
+    for (int k = 0; k < 19; ++k) report_tick();
+    report();
+    CAN_Frame tx;
+    CHECK(pop(&tx) && tx.id == 101 && tx.dlc == 8);
+    RECORD(tx.data);
+    CHECK(!pop(&tx));
+    report_tick();
+    report();
+    for (int n = 0; n < 18; ++n) {
+        CHECK(pop(&tx) && tx.dlc == 8);
+        CHECK(tx.id == (n < 3 ? 102u : n < 12 ? 103u : 104u + n % 2));
+        RECORD(tx.data);
+    }
+    CHECK(!pop(&tx));
+    /* Only ID 103 B2 for the six finished joints changed from 127 to 255. */
+    CHECK(trace == 0x1d3e8513u);
+    const float levels[][3] = {{.4f,.1f,.2f},{.1f,.4f,.2f},{.1f,.2f,.4f},
+                               {.1f,.1f,.1f},{0,0,0},{.9f,.2f,.3f}};
+    const uint8_t bytes[] = {102,102,102,26,0,230};
+    SEND(13, 0);
+    SEND(14, 0);
+    for (int i = 0; i < FINGER_NUM; ++i) {
+        SEND(12, 1 << i, 100);
+        for (size_t n = 0; n < sizeof bytes; ++n) {
+            memcpy(hand_model_08.fingers[i]->controller.stalled_level, levels[n], sizeof levels[n]);
+            for (int k = 0; k < 20; ++k) report_tick();
+            report();
+            CHECK(pop(&tx) && !pop(&tx) && tx.id == 102 && tx.data[0] == i);
+            CHECK(tx.data[3] == bytes[n]);
+        }
+    }
+    for (int n = 0; n <= TRAJ_FIFO_SIZE; ++n) SEND(3, 0, 0, 1, 0, 1);
+    CHECK(c->warning_code[0] & WARNING_TRAJECTORY_QUEUE_FULL);
+    SEND(15, 1);
+    CHECK(c->warning_code[0] == 0);
+
+    /* Entering position mode with an invalid first point uses measured q. */
+    SEND(1, 0, 1);
+    SEND(2, 1);
+    SEND(1, 0, 0);
+    SEND(2, 1);
+    CHECK(!t->queue.count);
+    SEND(3, 0, 0, 0, 0, 100);
+    SEND(4, 1);
+    SEND(1, 0, 1);
+    SEND(2, 1);
+    CHECK(!t->queue_is_enabled && !t->queue.count);
+    CHECK(t->end_point.pos == hand_model_08.fingers[0]->finger.cur_q[0]);
+    CHECK(c->warning_code[0] & WARNING_NO_TRAJ_IN_QUEUE);
+
+    /* A direction reversal substitutes two backlash compensation cycles. */
+    static const Finger one = {.joint_num = 1};
+    static FingerController test = {.control_mode = FINGER_POS_CTRL,
+        .tau_d = {100}, .bl_cycle = {2}, .bl_current = {50}};
+    Hand_ComputeGoalCurrent(&one, &test);
+    CHECK(test.goal_current[0] == 100.0f * 0.571428f);
+    test.tau_d[0] = -100;
+    Hand_ComputeGoalCurrent(&one, &test);
+    CHECK(test.dir_changed[0] && test.goal_current[0] == -50 && test.bl_cntr[0] == 1);
+    Hand_ComputeGoalCurrent(&one, &test);
+    CHECK(test.goal_current[0] == -50 && test.bl_state[0] == BL_STATE_NORMAL);
+    Hand_ComputeGoalCurrent(&one, &test);
+    CHECK(test.goal_current[0] == -100.0f * 0.571428f);
+
+    /* Out-of-range targets and unknown IDs are ignored. */
+    SEND(3, 0, 255, 1);
+    SEND(1, 255, 2);
+    SEND(255, 1);
+    CHECK(!t->queue.count && c->control_mode_buffer == FINGER_POS_CTRL);
+    CHECK(hand_control.fault == HAND_OK && CAN_Queue_IsEmpty(&tx_queue));
+    rc = check_report_controls();
+    if (rc) return rc;
+    for (int i = 0; i < CAN_FIFO_SIZE; ++i)
+        SEND(0, 0);
+    CHECK(hand_control.fault == HAND_CAN_TX && CAN_Queue_IsFull(&tx_queue));
+    return check_finger_tuning();
+}
