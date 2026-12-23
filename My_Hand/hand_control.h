@@ -1,0 +1,63 @@
+#ifndef HAND_CONTROL_H
+#define HAND_CONTROL_H
+
+#include "hand_types.h"
+#include "hand_feedback.h"
+#include "hand_fault.h"
+#include "my_dynamixel.h"
+#include "finger_control.h"
+
+/* Initial budgets in microseconds. Validate with measured worst-case times on the board. */
+#define HAND_PERIOD_US       1700u
+#define HAND_COMPUTE_US       600u
+#define HAND_WRITE_US         180u
+#define HAND_GUARD_US          70u
+#define HAND_READ_US (HAND_PERIOD_US - HAND_COMPUTE_US - HAND_WRITE_US - HAND_GUARD_US)
+#define HAND_IO_TIMEOUT_MS     10u
+#define HAND_BOOT_TIMEOUT_US 250000u
+
+#if HAND_COMPUTE_US + HAND_WRITE_US + HAND_GUARD_US >= HAND_PERIOD_US
+#error Invalid hand control time budgets
+#endif
+#if HAND_COMM_QUIET_US >= HAND_PERIOD_US
+#error Recovery must fit in a control period
+#endif
+
+struct HandControlState {
+    HandModel *model;
+    DXL_Bus *bus;
+    DXL_Group group;
+    DXL_ReadMode readMode;
+    HandFeedback frame;
+    uint8_t hardwareStatus[HAND_AXIS_COUNT];
+    DXL_Diag readDiag, writeDiag, faultDiag;
+    volatile HandFault irqFault;
+    HandFault fault;
+    HandStatus status;
+    HandCommHealth comm;
+    bool (*sampleQuiet)(void);
+    bool controlReady;
+    DXL_Result result;
+    uint8_t startupId;
+    uint16_t torqueOnMask, torqueOffMask, hardwareStatusMask;
+    bool stopAttempted, stopSent;
+    bool zeroAttempted, zeroCurrentSent, fallbackUsed;
+    uint16_t zeroCurrentMask;
+    DXL_Result zeroWriteResult;
+    volatile uint32_t sequence, scheduledUs;
+    uint32_t consumed, missed, completed;
+    uint32_t latenessUs, readUs, computeUs, writeUs, elapsedUs, maxElapsedUs;
+};
+
+typedef void (*HandCompute)(HandControlState *h, const HandFeedback *frame, float *goals);
+
+void Hand_InitControllers(HandModel *model);
+void Hand_Tick(HandControlState *h, uint32_t now);
+typedef enum { HAND_STEP_IDLE, HAND_STEP_OK, HAND_STEP_SKIPPED, HAND_STEP_FATAL } HandStepResult;
+HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute);
+void Hand_Compute(HandControlState *h, const HandFeedback *frame, float *goals);
+
+/* Joint torque in N-mm to actuator current in mA, including position compensation. */
+void Hand_ComputeGoalCurrent(const Finger *finger, FingerController *controller);
+
+#endif

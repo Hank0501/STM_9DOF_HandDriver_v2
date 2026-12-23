@@ -1,0 +1,223 @@
+#include "hand_control.h"
+#include "hand_xm430.h"
+#include "hand_model.h"
+#include <math.h>
+#include <string.h>
+
+/* Initialize only after the first feedback frame has seeded the joints. */
+void Hand_InitControllers(HandModel *model)
+{
+    const float control_period_s = (HAND_PERIOD_US / 1000.0f) / 1000.0f;
+    memset(model->gravity, 0, sizeof model->gravity);
+    for (int i = 0; i < FINGER_NUM; ++i)
+        Finger_InitController(model->fingers[i], control_period_s);
+}
+
+/* Control scheduling and deadlines. */
+
+static uint32_t now_us(const HandControlState *h)
+{
+    return DXL_NowUs(h->bus);
+}
+
+/* TIM6 publishes the scheduled edge, including coalesced periods. Only the
+ * ISR updates these two fields once the timer has started. */
+void Hand_Tick(HandControlState *h, uint32_t now)
+{
+    uint32_t periods = (now - h->scheduledUs) / HAND_PERIOD_US;
+    if (periods == 0)
+        periods = 1;
+    h->scheduledUs += periods * HAND_PERIOD_US;
+    h->sequence += periods;
+}
+
+static bool on_time(HandControlState *h, HandFault stage, uint32_t deadline)
+{
+    if (Hand_CheckFault(h))
+        return false;
+    if (h->sequence != h->consumed || DXL_DeadlineReached(now_us(h), deadline)) {
+        Hand_Fail(h, stage, DXL_ERR_DEADLINE);
+        return false;
+    }
+    return true;
+}
+
+HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
+{
+    uint32_t seq, start;
+    if (Hand_CheckFault(h))
+        return HAND_STEP_FATAL;
+    do {
+        seq = h->sequence;
+        start = h->scheduledUs;
+    } while (seq != h->sequence);
+    uint32_t due = seq - h->consumed;
+    if (!due)
+        return HAND_STEP_IDLE;
+    h->consumed = seq;
+    h->latenessUs = now_us(h) - start;
+    h->elapsedUs = h->latenessUs;
+    h->readUs = h->computeUs = h->writeUs = 0;
+    h->writeDiag = (DXL_Diag){0};
+    h->readDiag = (DXL_Diag){0};
+    uint32_t readEnd = start + HAND_READ_US;
+    uint32_t txEnd = start + HAND_PERIOD_US - HAND_GUARD_US;
+    uint32_t writeStart = txEnd - HAND_WRITE_US;
+    if (due > 1) {
+        h->missed += due - 1;
+        Hand_Fail(h, HAND_SCHEDULE, DXL_ERR_DEADLINE);
+        return HAND_STEP_FATAL;
+    }
+    if (!on_time(h, HAND_SCHEDULE, readEnd))
+        return HAND_STEP_FATAL;
+    HandCommHealth *c = &h->comm;
+    if (c->pending) {
+        /* The new read must finish within both the normal period and the
+         * maximum feedback gap. Reserve write time before the old goal ages out. */
+        uint32_t feedbackEnd = c->lastValidFeedbackUs + HAND_COMM_MAX_STALE_US;
+        uint32_t outputEnd = c->lastOutputUs + HAND_COMM_MAX_STALE_US;
+        if (DXL_DeadlineReached(readEnd, feedbackEnd))
+            readEnd = feedbackEnd;
+        if (DXL_DeadlineReached(txEnd, outputEnd)) {
+            txEnd = outputEnd;
+            writeStart = txEnd - HAND_WRITE_US;
+            if (DXL_DeadlineReached(readEnd, writeStart))
+                readEnd = writeStart;
+        }
+        if (!Hand_RecoverFeedback(h, readEnd))
+            return HAND_STEP_FATAL;
+    }
+
+    uint32_t t = now_us(h);
+    DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->frame, DXL_DeadlineUs(readEnd));
+    h->readUs = now_us(h) - t;
+    h->elapsedUs = t + h->readUs - start;
+    DXL_GetLastDiag(h->bus, &h->readDiag);
+    if (rc != DXL_OK)
+        return Hand_OnReadError(h, rc, t + h->readUs) ? HAND_STEP_SKIPPED : HAND_STEP_FATAL;
+    if (!on_time(h, HAND_READ, readEnd) || !Hand_RecordFeedback(h, t + h->readUs))
+        return HAND_STEP_FATAL;
+
+    t = now_us(h);
+    compute(h, &h->frame, goals);
+    h->computeUs = now_us(h) - t;
+    h->elapsedUs = t + h->computeUs - start;
+    if (!on_time(h, HAND_COMPUTE, writeStart))
+        return HAND_STEP_FATAL;
+
+    t = now_us(h);
+    rc = Hand_WriteCurrents(h, goals, DXL_DeadlineUs(txEnd));
+    h->writeUs = now_us(h) - t;
+    DXL_GetLastDiag(h->bus, &h->writeDiag);
+    if (rc != DXL_OK)
+        Hand_Fail(h, HAND_WRITE, rc);
+    h->elapsedUs = now_us(h) - start;
+    if (h->elapsedUs > h->maxElapsedUs)
+        h->maxElapsedUs = h->elapsedUs;
+    if (!on_time(h, HAND_WRITE, txEnd))
+        return HAND_STEP_FATAL;
+    if (c->consecutiveErrors) {
+        c->lastRecoverySampleUs = c->sampleUs;
+        c->lastRecoveryOutputGapUs = t + h->writeUs - c->lastOutputUs;
+        ++c->recoveryCount;
+        c->consecutiveErrors = 0;
+        h->status.warnings |= HAND_WARN_DXL_RECOVERED;
+        h->status.state = HAND_RUNNING;
+    }
+    c->lastOutputUs = t + h->writeUs;
+    c->previousPeakMa = 0.0f;
+    for (unsigned i = 0; i < HAND_AXIS_COUNT; ++i)
+        if (fabsf(goals[i]) > c->previousPeakMa)
+            c->previousPeakMa = fabsf(goals[i]);
+    c->previousAllowed = Hand_ModesAllowed(h) && c->previousPeakMa <= HAND_COMM_MAX_HOLD_MA;
+    ++h->completed;
+    return HAND_STEP_OK;
+}
+
+/* Keep the order of the original whole-hand passes. */
+void Hand_Compute(HandControlState *h, const HandFeedback *frame, float *goals)
+{
+    HandModel *m = h->model;
+    if (h->comm.consecutiveErrors)
+        Hand_ApplyRecoveredFeedback(m, frame, h->comm.sampleUs);
+    else
+        Hand_ApplyFeedback(m, frame, false);
+    for (int i = 0; i < FINGER_NUM; ++i)
+        updateFingerGravity(&m->fingers[i]->finger, m->gravity);
+    for (int i = 0; i < FINGER_NUM; ++i)
+        updateFingerDynamics(&m->fingers[i]->finger);
+    for (int i = 0; i < FINGER_NUM; ++i) {
+        if (Finger_UpdateControl(m->fingers[i]) != FINGER_OK) {
+            Hand_Fail(h, HAND_COMPUTE, DXL_ERR_INVALID_PARAM);
+            return;
+        }
+    }
+    for (int i = 0; i < FINGER_NUM; ++i)
+        Hand_ComputeGoalCurrent(&m->fingers[i]->finger, &m->fingers[i]->controller);
+    for (unsigned i = 0; i < HAND_AXIS_COUNT; ++i) {
+        const HandAxis *a = &m->axes[i];
+        goals[i] = m->fingers[a->finger]->controller.goal_current[a->joint];
+    }
+}
+
+/* XM430-W350, mA per N-mm. Retain the original rounded constant. */
+#define SERVO_KT_C1 0.571428f
+
+void Hand_ComputeGoalCurrent(const Finger *finger, FingerController *controller)
+{
+  for (int i = 0; i < finger->joint_num; i++)
+  {
+    float tau_d = controller->tau_d[i];
+    float ctrl_goal_current = tau_d * SERVO_KT_C1;
+    float total_goal_current;
+    int sign_tau_d = (tau_d >= 0) - (tau_d <= 0);
+    float I_coulomb = 0.0f;
+    if (fabsf(controller->err_q[i]) > controller->bl_ang[i])
+    {
+      controller->bl_trig_cntr[i] = fminf(controller->bl_trig_cntr[i] + 1, DEADZONE_TRIG_CNTR);
+
+      if (sign_tau_d > 0)
+        I_coulomb = controller->Ipos_offset[i];
+      else if (sign_tau_d < 0)
+        I_coulomb = controller->Ineg_offset[i];
+    }
+
+    if (controller->control_mode == FINGER_POS_CTRL)
+    {
+      total_goal_current = ctrl_goal_current +
+                           I_coulomb * sign_tau_d +
+                           controller->ffd_vel[i] * controller->traj_intp[i].q_dot_cmd +
+                           controller->ffd_acc[i] * controller->traj_intp[i].q_dot2_cmd;
+
+      controller->cur_sign[i] = (total_goal_current > 4.0f) ? 1 : ((total_goal_current < -4.0f) ? -1 : 0);
+      controller->dir_changed[i] = (controller->cur_sign[i] != 0 &&
+                                    controller->prev_sign[i] != 0 &&
+                                    controller->cur_sign[i] != controller->prev_sign[i]);
+      if (controller->cur_sign[i] != 0)
+        controller->prev_sign[i] = controller->cur_sign[i];
+
+      if (controller->dir_changed[i] &&
+          controller->bl_state[i] == BL_STATE_NORMAL)
+      {
+        controller->bl_state[i] = BL_STATE_CROSSING;
+        controller->bl_cntr[i] = controller->bl_cycle[i];
+      }
+
+      if (controller->bl_state[i] == BL_STATE_CROSSING)
+      {
+        controller->bl_cntr[i] -= 1;
+        if (controller->bl_cntr[i] <= 0)
+        {
+          controller->bl_state[i] = BL_STATE_NORMAL;
+        }
+        controller->goal_current[i] = controller->bl_current[i] * controller->prev_sign[i];
+      }
+      else
+        controller->goal_current[i] = total_goal_current;
+    }
+    else
+    {
+      controller->goal_current[i] = ctrl_goal_current;
+    }
+  }
+}
