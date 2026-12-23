@@ -2,7 +2,7 @@
 
 ## 離線回放
 
-本版的 [XM430 容錯、CAN 解碼與上板驗收](XM430_faults.md) 列出預設值、測試模式和調整順序。需搭配含 `DXL_Diag.rxStopResult` 的相鄰庫，重建全部 C 檔。
+本版的 [XM430 容錯、CAN 解碼與上板驗收](XM430_faults.md) 列出預設值、測試模式和調整順序。配對的 XM430_STM_Library 為 `dc77c6e`，需有 `DXL_Diag.rxStopResult`，請重建全部 C 檔。
 
 [專案架構與修改指南](../README.md) 說明模組分工、CAN 格式及控制公式。此處記錄可重跑的離線測試和板上驗證方式。
 
@@ -24,8 +24,22 @@ python -B ../../Lib/XM430_STM_Library/tests/run_arm.py
 | [test_can.c](test_can.c) | 使用實際 [main.c](../Core/Src/main.c)，僅在測試編譯時將韌體入口重新命名。以 RAM 模擬計時器，檢查六個 callback、TIM6 排程起點、UART 事件、PA0、Filter Bank、每次 IRQ 上限、標準資料框、丟棄延伸及遠端框、故障輪詢與 UART 安靜取樣、TX Header、RX 滿或硬體讀取失敗時的停用通知 |
 | [run_phase5.py](run_phase5.py) 的 [test_control.c](test_control.c) | 使用實際排程、回饋及 DXL 通訊，替代計算函式注入 CRC、逾時、Alert、UART、漏拍、無效電流與 CAN 錯誤。涵蓋 Standard、Fast、混合韌體、未知型號、部分失聯、首次故障、摘要與停扭矩確認。另測 `Finger_UpdateJoint` 的首次回授、一般差分、低通濾波與 ESO 初值 |
 | [test_app.c](test_app.c) | 實作 [app_port.h](../My_App/app_port.h) 的板級服務，透過 App 事件與九顆模擬馬達執行實際 App，檢查開機順序、`app_can` 與 `hand_control` 的指標綁定、`finger_report` 計數、控制優先、每次 RX 4 筆與 TX 3 筆上限、傳送中插入 TIM6、TIM7 訂閱、按鍵紀錄、CAN TX 失敗到停機的順序 |
-| [test_recovery.c](test_recovery.c) 與 `test_app.c` 額外組態 | 實際 DXL 交易加故障注入。驗證單次 CRC、Timeout、第二次連續失敗、滑動窗口、計時回捲、晚到資料、DMA 停收失敗、恢復速度、零電流與備援、開機失敗、故障 Ping。一般應用與容錯組態分開編譯 |
+| [test_recovery.c](test_recovery.c) 與 `test_app.c` 額外組態 | 實際 DXL 交易加故障注入。驗證 CRC、Timeout、連續次數、滑動窗口、計時回捲、晚到資料、DMA 停收失敗、恢復速度、零電流與備援、開機失敗、故障 Ping。各組態的驗收條件見下表 |
 | 庫的 run_arm.py | 執行原庫提供的 protocol、port、objects、bus、feedback、xm430、capacity 七組測試 |
+
+### 容錯測試組態
+
+[run_phase5.py](run_phase5.py) 共執行 10 組。一般控制、App、開機故障、CAN TX 壓力、Bus-off 使用標頭的通訊參數。其餘 5 組在下表指定測試條件。修改 [hand_policy.h](../My_Hand/hand_policy.h) 後，腳本中的固定覆寫值會繼續生效。若要驗證新的板上參數，需同步檢查測試組態及預期結果。
+
+| 案例 | 模式遮罩／電流門檻／連續容許次數 | 檢查重點 |
+|---|---|---|
+| App 首次失敗 | 0／不適用／不適用 | 第一個 CRC 停機、ID 100 報 `0x0206`、讀回九軸零目標 |
+| App Idle | 1／0 mA／1 | 單次 CRC 復原，連續第 2 次報 `0x0201` |
+| App 全模式 | 7／500 mA／2 | 連續第 2 次 CRC 後仍等待恢復，輪詢至 4,300 µs 觸發 `0x0203`，期間不新增正常寫入 |
+| 回授復原 | 3／5 mA／1 | 開放接收逾時，檢查窗口到期、連續超限、力控排除、電流門檻及 DMA 停收失敗 |
+| 回授全模式 | 7／500 mA／2 | 上輪 −500 mA 且三指混合模式可略過 CRC，501 mA 超限。未開放接收逾時，無回覆時停機 |
+
+全模式回授案例只提高模擬馬達的 Current Limit 暫存器，讓測試可以發送 501 mA。實機設定維持原狀。測試結果只驗證韌體判斷，500 mA 及維持時間仍需實測。
 
 ### 架構調整與驗證紀錄
 
@@ -85,7 +99,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 
 正式韌體開機會設定馬達並自動啟用扭矩。先固定機構、移除負載，準備獨立停機手段。原本 PA0 按鍵仍只記錄狀態。通訊失效時馬達可能保持前次輸出，停扭矩也可能使負載掉落。
 
-1. 確認 TIM2 持續以 1 MHz 計數，TIM6 為 1,700 µs，CAN1 為 100 kbit/s，Keil 的堆疊保留 4 KiB。重新生成 CubeMX 後核對庫路徑與新增的來源檔。
+1. 第一次上板先用 `HAND_COMM_MODE_MASK=0` 完整重建。移除覆寫會回到全模式、500 mA、連續 2 次的組態。確認 TIM2 持續以 1 MHz 計數，TIM6 為 1,700 µs，CAN1 為 100 kbit/s，Keil 的堆疊保留 4 KiB。重新生成 CubeMX 後核對庫路徑與新增的來源檔。
 2. `Hand_Prepare` 在共用的 250 ms 期限內逐顆 Ping 並讀取設定，確認型號為 XM430-W350 或 W210、Status Return Level 為 1 或 2。預設全數支援 Fast 才選 Fast，否則選 Standard。寫入設定前以選定模式試讀實際的九軸資料。若要量測標準模式，將 [app.c](../My_App/app.c) 的 `HAND_TRY_FAST_SYNC_READ` 設為 `false` 後重建。試讀失敗會鎖定，控制中不會重試或切換模式。
 3. 啟動時所有軸須關閉扭矩。若 MCU 單獨重設後仍有已啟用的軸，僅對確認為電流模式、零目標且已通過其餘檢查的軸先關扭矩並讀回。限流值必須有效、Drive Mode 的 Torque On by Goal Update 位元為零。僅在有差異時設定電流模式及 Return Delay Time，逐軸讀回設定與零電流目標。改變模式後重讀限流值。設定與啟用階段每次通訊的逾時為 10 ms。參考 [ROBOTIS XM430 控制表](https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/#operating-mode11)。若零目標無法讀回，不會繼續啟動。
 4. 逐軸確認扭矩啟用，等待完成後以新回饋重設濾波與觀測器初值，再啟動 TIM6。正常控制維持角度差分與低通濾波，`cur_vel_list` 另保留馬達回報的 rpm。

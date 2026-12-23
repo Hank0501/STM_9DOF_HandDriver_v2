@@ -181,7 +181,7 @@ main.c
 1. [Hand_Fail](My_Hand/hand_fault.c) 只保存第一次故障的 `hand_control.fault`、`hand_control.result`、`hand_control.faultDiag`。後續讀寫會更新匯流排診斷，請優先查看首次快照。
 2. [Hand_Halt](My_App/app.c) 停止 TIM6、TIM7 與一般 CAN 通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
 3. 運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `torqueOffMask`。通訊失效可能使兩者都無法完成。
-4. [hand_policy.h](My_Hand/hand_policy.h) 預設關閉略過控制輪。啟用後在符合模式、電流及時序條件下可略過一輪回授，下一輪才重新讀取。驗收與上位機修改請見 [XM430 故障驗證](tests/XM430_faults.md)。`hand_error_code` 只保留舊版 Watch 摘要，CAN 使用 `hand_control.status`。
+4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_COMM_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。`hand_error_code` 保留舊版 Watch 摘要，CAN 使用 `hand_control.status`。
 
 | `hand_error_code` 位元 | 意義 |
 |---|---|
