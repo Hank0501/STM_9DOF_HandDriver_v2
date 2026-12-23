@@ -9,7 +9,8 @@
         "stdbool.h": "c",
         "cmath": "c",
         "my_finger.h": "c",
-        "math.h": "c"
+        "math.h": "c",
+        "app_port.h": "c"
     },
     "editor.defaultFormatter": null
 }

@@ -12,6 +12,8 @@
                 // "../Lib/XM430_STM_Library", // Lenovo L340
                 "../../Lib/XM430_STM_Library", // CSP Desktop
                 // "../Lib/qpOASES_STM_Library/qpOASES/inc",
+                "./My_App",
+                "./My_Hand",
                 "./My_Finger",
                 "./My_CANBus",
                 "./My_TrajGen",

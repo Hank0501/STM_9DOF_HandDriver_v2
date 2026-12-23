@@ -26,88 +26,19 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include "stdbool.h"
-#include "my_dynamixel.h"
-#include "hand_control.h"
-#include "my_finger.h"
-#include "finger_control.h"
-#include "finger_config_08hand.h"
-#include "my_canbus.h"
-#include "my_can_table.h"
+#include "app.h"
+#include "app_port.h"
+#include "dxl_port_stm32.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-typedef struct StateResp
-{
-  volatile bool resp_switch;
-  float freq;
-  volatile int counter;
-} StateResp;
 
-typedef struct FingerSystem
-{
-  // float param[6];
-  // int temp[6];
-  StateResp finger_SR;
-  StateResp joint_SR;
-  StateResp tf_PSens_SR;
-
-  FingerController controller;
-  Finger finger;
-} FingerSystem;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define RAD_2_DEG 57.2958f
-#define DEG_2_RAD 0.01745329f
 
-#define FINGER_NUM 3
-
-#define THUMB_JOINT_NUM 3
-#define INDEX_JOINT_NUM 3
-#define MIDDLE_JOINT_NUM 3
-#define TOTAL_SERVO_NUM (THUMB_JOINT_NUM + INDEX_JOINT_NUM + MIDDLE_JOINT_NUM)
-
-#define SERVO_ID_THUMB_TMC 1
-#define SERVO_ID_THUMB_PIP 2
-#define SERVO_ID_THUMB_IP 3
-#define SERVO_ID_INDEX_MCP 4
-#define SERVO_ID_INDEX_PIP 5
-#define SERVO_ID_INDEX_DIP 6
-#define SERVO_ID_MIDDLE_MCP 7
-#define SERVO_ID_MIDDLE_PIP 8
-#define SERVO_ID_MIDDLE_DIP 9
-
-// Servo current to tau conversion parameters
-//  (0.63,0.48), (1.05,0.72) in performance graph of XM430W350
-//  I = a*Tau + b, a=4/7
-//  I in A, Tau in N-m
-#define SERVO_KT_C1 0.571428f   // Torque constant, N-m to A
-#define SERVO_KT_C2_POS 4.086f  // Positive current offset, in mA
-#define SERVO_KT_C2_NEG -2.035f // Negative current offset, in mA
-
-#define CONTROL_PERIOD (HAND_PERIOD_US / 1000.0f) // ms
-#define STATE_COUNTER_PERIOD 0.5f // in ms
-
-#define ESO_OMEGA0 20.0f
-
-#define VEL_LPF_ALPHA 0.85f
-
-#define ERR_EXCEPTION_BUTTON_PRESSED 0x01 // 0000 0000 0000 0001
-#define ERR_CAN_TX_QUEUE_FULL 0x02        // 0000 0000 0000 0010
-#define ERR_CAN_RX_QUEUE_FULL 0x04        // 0000 0000 0000 0100
-#define ERR_SERVO_RX_FAIL 0x10            // 0000 0000 0001 0000
-#define ERR_SERVO_SHUTDOWN 0x20           // 0000 0000 0010 0000
-#define ERR_CONTROL_DEADLINE 0x40
-#define ERR_CAN_START 0x80
-#define CAN_RX_BUDGET 4u
-#define CAN_TX_BUDGET 3u
-#define HAND_TRY_FAST_SYNC_READ true
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -118,188 +49,16 @@ typedef struct FingerSystem
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-FingerSystem thumb_sys = {
-    .finger.joint_num = THUMB_JOINT_NUM,
-    .finger.homing_offset = {THUMB_HOMING_OFFSET_TMC, THUMB_HOMING_OFFSET_PIP, THUMB_HOMING_OFFSET_IP, 0.0f, 0.0f},
-    .finger.joint_min_ang = {THUMB_TMC_MIN, THUMB_PIP_MIN, THUMB_IP_MIN},
-    .finger.joint_max_ang = {THUMB_TMC_MAX, THUMB_PIP_MAX, THUMB_IP_MAX},
-    .finger.DH_alpha = {THUMB_DH_ALPHA1, THUMB_DH_ALPHA2, THUMB_DH_ALPHA3, 0.0f, 0.0f},
-    .finger.DH_d = {THUMB_DH_D1, THUMB_DH_D2, THUMB_DH_D3, 0.0f, 0.0f},
-    .finger.DH_a = {THUMB_DH_A1, THUMB_DH_A2, THUMB_DH_A3, 0.0f, 0.0f},
-    .finger.mass_link = {THUMB_MASS_LINK1, THUMB_MASS_LINK2, THUMB_MASS_LINK3, 0, 0},
-    .finger.P_link_bdf = {{THUMB_MASS_POS_LINK1_X, THUMB_MASS_POS_LINK1_Y, THUMB_MASS_POS_LINK1_Z},
-                          {THUMB_MASS_POS_LINK2_X, THUMB_MASS_POS_LINK2_Y, THUMB_MASS_POS_LINK2_Z},
-                          {THUMB_MASS_POS_LINK3_X, THUMB_MASS_POS_LINK3_Y, THUMB_MASS_POS_LINK3_Z},
-                          {0.0f, 0.0f, 0.0f},
-                          {0.0f, 0.0f, 0.0f}},
-    .finger.tf_PS.p = {THUMB_PALM_BASE_X, THUMB_PALM_BASE_Y, THUMB_PALM_BASE_Z},
-    .finger.tf_PS.R = {{THUMB_PALM_BASE_R11, THUMB_PALM_BASE_R12, THUMB_PALM_BASE_R13},
-                       {THUMB_PALM_BASE_R21, THUMB_PALM_BASE_R22, THUMB_PALM_BASE_R23},
-                       {THUMB_PALM_BASE_R31, THUMB_PALM_BASE_R32, THUMB_PALM_BASE_R33}},
-    // .finger.tf_PS.param = {THUMB_PALM_BASE_X,
-    //                        THUMB_PALM_BASE_Y,
-    //                        THUMB_PALM_BASE_Z,
-    //                        THUMB_PALM_BASE_ROLL,
-    //                        THUMB_PALM_BASE_PITCH,
-    //                        THUMB_PALM_BASE_YAW},
-    .finger.tf_FSens.p = {THUMB_TF_FSENS_X, THUMB_TF_FSENS_Y, THUMB_TF_FSENS_Z},
-    .finger.tf_FSens.R = {{THUMB_TF_FSENS_R11, THUMB_TF_FSENS_R12, THUMB_TF_FSENS_R13},
-                          {THUMB_TF_FSENS_R21, THUMB_TF_FSENS_R22, THUMB_TF_FSENS_R23},
-                          {THUMB_TF_FSENS_R31, THUMB_TF_FSENS_R32, THUMB_TF_FSENS_R33}},
-    // .finger.tf_FSens.param = {-47.5f, 13.0792f, 0.0f, 0.0f, -1.5708f, -1.5708f},
-    .finger.inertia_param = {{THUMB_LNK1_IXX, THUMB_LNK1_IYY, THUMB_LNK1_IZZ, THUMB_LNK1_IXY, THUMB_LNK1_IYZ, THUMB_LNK1_IXZ},
-                             {THUMB_LNK2_IXX, THUMB_LNK2_IYY, THUMB_LNK2_IZZ, THUMB_LNK2_IXY, THUMB_LNK2_IYZ, THUMB_LNK2_IXZ},
-                             {THUMB_LNK3_IXX, THUMB_LNK3_IYY, THUMB_LNK3_IZZ, THUMB_LNK3_IXY, THUMB_LNK3_IYZ, THUMB_LNK3_IXZ},
-                             {0, 0, 0, 0, 0, 0},
-                             {0, 0, 0, 0, 0, 0}},
-    .finger.vel_filter_alpha = {VEL_LPF_ALPHA, VEL_LPF_ALPHA, VEL_LPF_ALPHA, 0, 0},
-};
-
-FingerSystem index_sys = {
-    .finger.joint_num = INDEX_JOINT_NUM,
-    .finger.homing_offset = {INDEX_HOMING_OFFSET_MCP, INDEX_HOMING_OFFSET_PIP, INDEX_HOMING_OFFSET_DIP, 0.0f, 0.0f},
-    .finger.joint_min_ang = {INDEX_MCP_MIN, INDEX_PIP_MIN, INDEX_DIP_MIN},
-    .finger.joint_max_ang = {INDEX_MCP_MAX, INDEX_PIP_MAX, INDEX_DIP_MAX},
-    .finger.DH_alpha = {INDEX_DH_ALPHA1, INDEX_DH_ALPHA2, INDEX_DH_ALPHA3, 0.0f, 0.0f},
-    .finger.DH_d = {INDEX_DH_D1, INDEX_DH_D2, INDEX_DH_D3, 0.0f, 0.0f},
-    .finger.DH_a = {INDEX_DH_A1, INDEX_DH_A2, INDEX_DH_A3, 0.0f, 0.0f},
-    .finger.mass_link = {INDEX_MASS_LINK1, INDEX_MASS_LINK2, INDEX_MASS_LINK3, 0, 0},
-    .finger.P_link_bdf = {{INDEX_MASS_POS_LINK1_X, INDEX_MASS_POS_LINK1_Y, INDEX_MASS_POS_LINK1_Z},
-                          {INDEX_MASS_POS_LINK2_X, INDEX_MASS_POS_LINK2_Y, INDEX_MASS_POS_LINK2_Z},
-                          {INDEX_MASS_POS_LINK3_X, INDEX_MASS_POS_LINK3_Y, INDEX_MASS_POS_LINK3_Z},
-                          {0.0f, 0.0f, 0.0f},
-                          {0.0f, 0.0f, 0.0f}},
-    .finger.tf_PS.p = {INDEX_PALM_BASE_X, INDEX_PALM_BASE_Y, INDEX_PALM_BASE_Z},
-    .finger.tf_PS.R = {{INDEX_PALM_BASE_R11, INDEX_PALM_BASE_R12, INDEX_PALM_BASE_R13},
-                       {INDEX_PALM_BASE_R21, INDEX_PALM_BASE_R22, INDEX_PALM_BASE_R23},
-                       {INDEX_PALM_BASE_R31, INDEX_PALM_BASE_R32, INDEX_PALM_BASE_R33}},
-    // .finger.tf_PS.param = {INDEX_PALM_BASE_X,
-    //                        INDEX_PALM_BASE_Y,
-    //                        INDEX_PALM_BASE_Z,
-    //                        INDEX_PALM_BASE_ROLL,
-    //                        INDEX_PALM_BASE_PITCH,
-    //                        INDEX_PALM_BASE_YAW},
-    .finger.tf_FSens.p = {INDEX_TF_FSENS_X, INDEX_TF_FSENS_Y, INDEX_TF_FSENS_Z},
-    .finger.tf_FSens.R = {{INDEX_TF_FSENS_R11, INDEX_TF_FSENS_R12, INDEX_TF_FSENS_R13},
-                          {INDEX_TF_FSENS_R21, INDEX_TF_FSENS_R22, INDEX_TF_FSENS_R23},
-                          {INDEX_TF_FSENS_R31, INDEX_TF_FSENS_R32, INDEX_TF_FSENS_R33}},
-    // .finger.tf_FSens.param = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    .finger.inertia_param = {{INDEX_LNK1_IXX, INDEX_LNK1_IYY, INDEX_LNK1_IZZ, INDEX_LNK1_IXY, INDEX_LNK1_IYZ, INDEX_LNK1_IXZ},
-                             {INDEX_LNK2_IXX, INDEX_LNK2_IYY, INDEX_LNK2_IZZ, INDEX_LNK2_IXY, INDEX_LNK2_IYZ, INDEX_LNK2_IXZ},
-                             {INDEX_LNK3_IXX, INDEX_LNK3_IYY, INDEX_LNK3_IZZ, INDEX_LNK3_IXY, INDEX_LNK3_IYZ, INDEX_LNK3_IXZ},
-                             {0, 0, 0, 0, 0, 0},
-                             {0, 0, 0, 0, 0, 0}},
-    .finger.vel_filter_alpha = {VEL_LPF_ALPHA, VEL_LPF_ALPHA, VEL_LPF_ALPHA, 0, 0},
-};
-
-FingerSystem middle_sys = {
-    .finger.joint_num = MIDDLE_JOINT_NUM,
-    .finger.homing_offset = {MIDDLE_HOMING_OFFSET_MCP, MIDDLE_HOMING_OFFSET_PIP, MIDDLE_HOMING_OFFSET_DIP, 0.0f, 0.0f},
-    .finger.joint_min_ang = {MIDDLE_MCP_MIN, MIDDLE_PIP_MIN, MIDDLE_DIP_MIN},
-    .finger.joint_max_ang = {MIDDLE_MCP_MAX, MIDDLE_PIP_MAX, MIDDLE_DIP_MAX},
-    .finger.DH_alpha = {MIDDLE_DH_ALPHA1, MIDDLE_DH_ALPHA2, MIDDLE_DH_ALPHA3, 0.0f, 0.0f},
-    .finger.DH_d = {MIDDLE_DH_D1, MIDDLE_DH_D2, MIDDLE_DH_D3, 0.0f, 0.0f},
-    .finger.DH_a = {MIDDLE_DH_A1, MIDDLE_DH_A2, MIDDLE_DH_A3, 0.0f, 0.0f},
-    .finger.mass_link = {MIDDLE_MASS_LINK1, MIDDLE_MASS_LINK2, MIDDLE_MASS_LINK3, 0, 0},
-    .finger.P_link_bdf = {{MIDDLE_MASS_POS_LINK1_X, MIDDLE_MASS_POS_LINK1_Y, MIDDLE_MASS_POS_LINK1_Z},
-                          {MIDDLE_MASS_POS_LINK2_X, MIDDLE_MASS_POS_LINK2_Y, MIDDLE_MASS_POS_LINK2_Z},
-                          {MIDDLE_MASS_POS_LINK3_X, MIDDLE_MASS_POS_LINK3_Y, MIDDLE_MASS_POS_LINK3_Z},
-                          {0.0f, 0.0f, 0.0f},
-                          {0.0f, 0.0f, 0.0f}},
-    .finger.tf_PS.p = {MIDDLE_PALM_BASE_X, MIDDLE_PALM_BASE_Y, MIDDLE_PALM_BASE_Z},
-    .finger.tf_PS.R = {{MIDDLE_PALM_BASE_R11, MIDDLE_PALM_BASE_R12, MIDDLE_PALM_BASE_R13},
-                       {MIDDLE_PALM_BASE_R21, MIDDLE_PALM_BASE_R22, MIDDLE_PALM_BASE_R23},
-                       {MIDDLE_PALM_BASE_R31, MIDDLE_PALM_BASE_R32, MIDDLE_PALM_BASE_R33}},
-    // .finger.tf_PS.param = {MIDDLE_PALM_BASE_X,
-    //                        MIDDLE_PALM_BASE_Y,
-    //                        MIDDLE_PALM_BASE_Z,
-    //                        MIDDLE_PALM_BASE_ROLL,
-    //                        MIDDLE_PALM_BASE_PITCH,
-    //                        MIDDLE_PALM_BASE_YAW},
-    .finger.tf_FSens.p = {MIDDLE_TF_FSENS_X, MIDDLE_TF_FSENS_Y, MIDDLE_TF_FSENS_Z},
-    .finger.tf_FSens.R = {{MIDDLE_TF_FSENS_R11, MIDDLE_TF_FSENS_R12, MIDDLE_TF_FSENS_R13},
-                          {MIDDLE_TF_FSENS_R21, MIDDLE_TF_FSENS_R22, MIDDLE_TF_FSENS_R23},
-                          {MIDDLE_TF_FSENS_R31, MIDDLE_TF_FSENS_R32, MIDDLE_TF_FSENS_R33}},
-    // .finger.tf_FSens.param = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
-    .finger.inertia_param = {{MIDDLE_LNK1_IXX, MIDDLE_LNK1_IYY, MIDDLE_LNK1_IZZ, MIDDLE_LNK1_IXY, MIDDLE_LNK1_IYZ, MIDDLE_LNK1_IXZ},
-                             {MIDDLE_LNK2_IXX, MIDDLE_LNK2_IYY, MIDDLE_LNK2_IZZ, MIDDLE_LNK2_IXY, MIDDLE_LNK2_IYZ, MIDDLE_LNK2_IXZ},
-                             {MIDDLE_LNK3_IXX, MIDDLE_LNK3_IYY, MIDDLE_LNK3_IZZ, MIDDLE_LNK3_IXY, MIDDLE_LNK3_IYZ, MIDDLE_LNK3_IXZ},
-                             {0, 0, 0, 0, 0, 0},
-                             {0, 0, 0, 0, 0, 0}},
-    .finger.vel_filter_alpha = {VEL_LPF_ALPHA, VEL_LPF_ALPHA, VEL_LPF_ALPHA, 0, 0},
-};
-
-int thumb_idx = 0;
-int index_idx = 1;
-int middle_idx = 2;
-FingerSystem *finger_ptr_list[FINGER_NUM] = {&thumb_sys, &index_sys, &middle_sys};
-
-// Variables related to servo communication
-static DXL_Bus dxl;
-static HandControl hand = {.bus = &dxl};
-static DXL_Device myServoList[TOTAL_SERVO_NUM];
-#if TOTAL_SERVO_NUM != HAND_AXIS_COUNT
-#error Hand feedback must match the configured joint count
-#endif
-float goal_current_list[TOTAL_SERVO_NUM];
-float cur_ang_list[TOTAL_SERVO_NUM];
-float cur_vel_list[TOTAL_SERVO_NUM];
-float cur_current_list[TOTAL_SERVO_NUM];
-
-// CAN communication
-// --------------------------------------------------------- //
-CAN_Queue can_rx_queue; // ISR producer, foreground consumer
-CAN_Queue can_tx_queue; // foreground only
-
-// Others
-// --------------------------------------------------------- //
-bool controller_isEnabled = false;
-uint16_t hand_error_code;
-float g_palm[3];                         // gravity vector in the palm frame, updated from upper level, in  m/s^2
-volatile bool exc_btn_isPressed = false; // exception error button flag, set to true when the button is pressed
-volatile int time_pass; // legacy 100 us ticks, including scheduling latency
-
-uint8_t rxData[8];
+/* Board-owned state, visible by name in the debugger. */
+DXL_Bus dxl;
+volatile bool servoBound;
+volatile bool exc_btn_isPressed;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
 /* USER CODE BEGIN PFP */
-
-void fingerEndPointFK(Finger *finger, int finger_idx, float end_point[3]);
-void computeGoalCurrent(const Finger *finger, FingerController *controller);
-static uint32_t Hand_NowUs(void);
-static void Hand_Halt(void);
-static void Hand_ApplyFeedback(const HandFeedback *frame, bool seed);
-static void Hand_Compute(const HandFeedback *frame, float *goals);
-void CAN_Parsing_PingReq(CAN_Frame *frame);
-void CAN_Parsing_FgrMode(CAN_Frame *frame);
-void CAN_Parsing_FgrModeTrig(CAN_Frame *frame);
-void CAN_Parsing_JntPosCmd(CAN_Frame *frame);
-void CAN_Parsing_JntPosCmdEnable(CAN_Frame *frame);
-void CAN_Parsing_FgrContInfoTran(CAN_Frame *frame);
-void CAN_Parsing_FgrContInfoRot(CAN_Frame *frame);
-void CAN_Parsing_FgrForceCmd(CAN_Frame *frame);
-void CAN_Parsing_FgrTorqueCmd(CAN_Frame *frame);
-void CAN_Parsing_FgrWrenchCmdTrig(CAN_Frame *frame);
-void CAN_Parsing_GravInPalm(CAN_Frame *frame);
-void CAN_Parsing_SettingStalled(CAN_Frame *frame);
-void CAN_Parsing_SettingFgrStateResp(CAN_Frame *frame);
-void CAN_Parsing_SettingJntStateResp(CAN_Frame *frame);
-void CAN_Parsing_SettingTfPSensResp(CAN_Frame *frame);
-void CAN_Parsing_ClearWarning(CAN_Frame *frame);
-void CAN_AddRespMsg_FgrState(void);
-void CAN_AddRespMsg_JntState(void);
-void CAN_AddRespMsg_TfPSensState(void);
-void addCANMsgToQueue(const uint32_t id, const uint8_t dlc, const uint8_t *data);
-void CAN_TxheaderSetup(CAN_TxHeaderTypeDef *Txheader,
-                       uint32_t StdId, uint32_t ExtId,
-                       uint32_t IDE, uint32_t RTR, uint32_t DLC,
-                       FunctionalState TransmitGlobalTime);
-void CAN1_FilterInit(uint32_t FilterBank, uint32_t FilterMode, uint32_t FilterScale,
-                     uint32_t FilterIdHigh, uint32_t FilterIdLow, uint32_t MaskIdHigh, uint32_t MaskIdLow,
-                     uint32_t FilterFIFOAssignment, uint32_t FilterActivation);
-
+static uint32_t Board_NowUs(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -343,368 +102,7 @@ int main(void)
   MX_TIM13_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
-
-  if (HAL_TIM_Base_Start(&htim2) != HAL_OK)
-    Error_Handler();
-
-  // Servo initialization
-  // ------------------------------------------------------ //
-  const DXL_BusConfig busConfig = {&huart6, GPIOD, GPIO_PIN_15, Hand_NowUs};
-  static const uint8_t ids[TOTAL_SERVO_NUM] = {
-      SERVO_ID_THUMB_TMC, SERVO_ID_THUMB_PIP, SERVO_ID_THUMB_IP,
-      SERVO_ID_INDEX_MCP, SERVO_ID_INDEX_PIP, SERVO_ID_INDEX_DIP,
-      SERVO_ID_MIDDLE_MCP, SERVO_ID_MIDDLE_PIP, SERVO_ID_MIDDLE_DIP
-  };
-  DXL_Device *members[TOTAL_SERVO_NUM];
-  DXL_Result attach = DXL_BusInit(&dxl, &busConfig);
-  for (size_t i = 0; i < DXL_ARRAY_SIZE(ids) && attach == DXL_OK; ++i)
-  {
-    members[i] = &myServoList[i];
-    attach = DXL_DeviceInit(members[i], &dxl, ids[i]);
-  }
-  if (attach == DXL_OK)
-    attach = DXL_GroupInit(&hand.group, members, DXL_ARRAY_SIZE(members));
-  if (attach != DXL_OK)
-    Hand_Fail(&hand, HAND_INIT, attach);
-  if (attach != DXL_OK || !Hand_Prepare(&hand, HAND_TRY_FAST_SYNC_READ))
-    Hand_Halt();
-
-  Hand_ApplyFeedback(&hand.frame, true);
-  g_palm[0] = 0.0f;
-  g_palm[1] = 0.0f;
-  g_palm[2] = 0.0f;
-
-  // Controller initialization
-  // ------------------------------------------------------ //
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    memset(&finger_ptr_list[i]->controller, 0, sizeof(FingerController));
-
-    finger_ptr_list[i]->controller.control_mode = FINGER_IDLE;
-    finger_ptr_list[i]->controller.control_period = CONTROL_PERIOD / 1000.0f;
-    finger_ptr_list[i]->controller.K_d[0] = 1100.0f; // 500.0f;
-    finger_ptr_list[i]->controller.K_d[1] = 1100.0f; // 1500.0f;
-    finger_ptr_list[i]->controller.K_d[2] = 2000.0f; // 28000.0f;
-    finger_ptr_list[i]->controller.D_d[0] = 2.0f;    // 10.0f;
-    finger_ptr_list[i]->controller.D_d[1] = 2.0f;    // 15.0f;
-    finger_ptr_list[i]->controller.D_d[2] = 2.0f;    // 400.0f;
-    finger_ptr_list[i]->controller.G_i[0] = 00.0f;   // 0000.0f;
-    finger_ptr_list[i]->controller.G_i[1] = 00.0f;   // 1500.0f;
-    finger_ptr_list[i]->controller.G_i[2] = 00.0f;   // 10000.0f;
-
-    finger_ptr_list[i]->controller.stalled_thrld_time = 0.5;
-    finger_ptr_list[i]->controller.stalled_thrld_err_q = 0.5;
-    finger_ptr_list[i]->controller.stalled_thrld_q_dot = 0.5;
-    finger_ptr_list[i]->controller.stalled_thrld_tau_m = 0.5;
-
-    finger_ptr_list[i]->controller.ESO_beta1 = 3.0f * ESO_OMEGA0;
-    finger_ptr_list[i]->controller.ESO_beta2 = 3.0f * ESO_OMEGA0 * ESO_OMEGA0;
-    finger_ptr_list[i]->controller.ESO_beta3 = ESO_OMEGA0 * ESO_OMEGA0 * ESO_OMEGA0;
-
-    finger_ptr_list[i]->controller.force_ramp_rate = 8.0f;
-    finger_ptr_list[i]->controller.torque_ramp_rate = 0.1f;
-
-    for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-    {
-      finger_ptr_list[i]->controller.est_z1[j] = finger_ptr_list[i]->finger.cur_q[j];
-      finger_ptr_list[i]->controller.est_z2[j] = finger_ptr_list[i]->finger.cur_q_dot[j];
-      finger_ptr_list[i]->controller.est_z3[j] = 0.0f;
-
-      finger_ptr_list[i]->controller.bl_cycle[j] = 5;
-      finger_ptr_list[i]->controller.bl_current[j] = 50;
-      finger_ptr_list[i]->controller.bl_ang[j] = 0.01f;
-
-      TrajectoryQueue_Init(&finger_ptr_list[i]->controller.traj_intp[j].queue);
-    }
-  }
-
-  // gravity [0 -9.81 0]
-  finger_ptr_list[0]->controller.K_d[0] = 650.0f;  // 400
-  finger_ptr_list[0]->controller.K_d[1] = 650.0f;  // 500
-  finger_ptr_list[0]->controller.K_d[2] = 4500.0f; // 4500
-  finger_ptr_list[0]->controller.D_d[0] = 27.0f;   // 5
-  finger_ptr_list[0]->controller.D_d[1] = 45.0f;   // 10
-  finger_ptr_list[0]->controller.D_d[2] = 200.0f;  // 200
-  finger_ptr_list[0]->controller.G_i[0] = 000.0f;
-  finger_ptr_list[0]->controller.G_i[1] = 000.0f;
-  finger_ptr_list[0]->controller.G_i[2] = 000.0f;
-  finger_ptr_list[0]->controller.ffd_acc[0] = 0.0f;
-  finger_ptr_list[0]->controller.ffd_acc[1] = 0.0f;
-  finger_ptr_list[0]->controller.ffd_acc[2] = 0.0f;
-  finger_ptr_list[0]->controller.ffd_vel[0] = 17.0f;
-  finger_ptr_list[0]->controller.ffd_vel[1] = 65.0f;
-  finger_ptr_list[0]->controller.ffd_vel[2] = 20.0f;
-  finger_ptr_list[0]->controller.Ipos_offset[0] = 15.0f;
-  finger_ptr_list[0]->controller.Ipos_offset[1] = 10.0f;
-  finger_ptr_list[0]->controller.Ipos_offset[2] = 5.0f;
-  finger_ptr_list[0]->controller.Ineg_offset[0] = 5.0f;
-  finger_ptr_list[0]->controller.Ineg_offset[1] = 10.0f;
-  finger_ptr_list[0]->controller.Ineg_offset[2] = 5.0f;
-  finger_ptr_list[0]->controller.bl_current[0] = 50.0f;
-  finger_ptr_list[0]->controller.bl_current[1] = 70.0f;
-  finger_ptr_list[0]->controller.bl_current[2] = 60.0f;
-  finger_ptr_list[0]->controller.bl_cycle[0] = 2;
-  finger_ptr_list[0]->controller.bl_cycle[1] = 4;
-  finger_ptr_list[0]->controller.bl_cycle[2] = 3;
-  finger_ptr_list[0]->controller.bl_ang[0] = 0.02f;
-  finger_ptr_list[0]->controller.bl_ang[1] = 0.02f;
-  finger_ptr_list[0]->controller.bl_ang[2] = 0.01f;
-
-  finger_ptr_list[1]->controller.K_d[0] = 1000.0f;  // 750.0f;
-  finger_ptr_list[1]->controller.K_d[1] = 1500.0f;  // 850.0f;
-  finger_ptr_list[1]->controller.K_d[2] = 19000.0f; // 15000.0f;
-  finger_ptr_list[1]->controller.D_d[0] = 45.0f;    // 8.0f;
-  finger_ptr_list[1]->controller.D_d[1] = 80.0f;    // 30.0f;
-  finger_ptr_list[1]->controller.D_d[2] = 1500.0f;  // 500.0f;
-  finger_ptr_list[1]->controller.G_i[0] = 000.0f;
-  finger_ptr_list[1]->controller.G_i[1] = 000.0f;
-  finger_ptr_list[1]->controller.G_i[2] = 000.0f;
-  finger_ptr_list[1]->controller.ffd_acc[0] = 0.0f;
-  finger_ptr_list[1]->controller.ffd_acc[1] = 0.0f;
-  finger_ptr_list[1]->controller.ffd_acc[2] = 0.01f;
-  finger_ptr_list[1]->controller.ffd_vel[0] = 35.0f; // 15
-  finger_ptr_list[1]->controller.ffd_vel[1] = 20.0f;
-  finger_ptr_list[1]->controller.ffd_vel[2] = 15.0f;
-  finger_ptr_list[1]->controller.Ipos_offset[0] = 5.0f;
-  finger_ptr_list[1]->controller.Ipos_offset[1] = 5.0f;
-  finger_ptr_list[1]->controller.Ipos_offset[2] = 10.0f;
-  finger_ptr_list[1]->controller.Ineg_offset[0] = 0.0f;
-  finger_ptr_list[1]->controller.Ineg_offset[1] = 0.0f;
-  finger_ptr_list[1]->controller.Ineg_offset[2] = 10.0f;
-  finger_ptr_list[1]->controller.bl_current[0] = 65.0f;
-  finger_ptr_list[1]->controller.bl_current[1] = 70.0f;
-  finger_ptr_list[1]->controller.bl_current[2] = 60.0f;
-  finger_ptr_list[1]->controller.bl_cycle[0] = 3;
-  finger_ptr_list[1]->controller.bl_cycle[1] = 4;
-  finger_ptr_list[1]->controller.bl_cycle[2] = 2;
-  finger_ptr_list[1]->controller.bl_ang[0] = 0.025f;
-  finger_ptr_list[1]->controller.bl_ang[1] = 0.03f;
-  finger_ptr_list[1]->controller.bl_ang[2] = 0.01f;
-
-  finger_ptr_list[2]->controller.K_d[0] = 1100.0f;  // 1500.0f;
-  finger_ptr_list[2]->controller.K_d[1] = 1500.0f;  // 1500.0f;
-  finger_ptr_list[2]->controller.K_d[2] = 20000.0f; // 20000.0f;
-  finger_ptr_list[2]->controller.D_d[0] = 40.0f;    // 15.0f;
-  finger_ptr_list[2]->controller.D_d[1] = 70.0f;    // 80.0f;
-  finger_ptr_list[2]->controller.D_d[2] = 1000.0f;  // 480.0f;
-  finger_ptr_list[2]->controller.G_i[0] = 000.0f;
-  finger_ptr_list[2]->controller.G_i[1] = 000.0f;
-  finger_ptr_list[2]->controller.G_i[2] = 000.0f;
-  finger_ptr_list[2]->controller.ffd_acc[0] = 0.0f;
-  finger_ptr_list[2]->controller.ffd_acc[1] = 0.0f;
-  finger_ptr_list[2]->controller.ffd_acc[2] = 0.0f;
-  finger_ptr_list[2]->controller.ffd_vel[0] = 10.0f;
-  finger_ptr_list[2]->controller.ffd_vel[1] = 2.0f;
-  finger_ptr_list[2]->controller.ffd_vel[2] = 2.0f;
-  finger_ptr_list[2]->controller.Ipos_offset[0] = 5.0f;
-  finger_ptr_list[2]->controller.Ipos_offset[1] = 10.0f;
-  finger_ptr_list[2]->controller.Ipos_offset[2] = 10.0f;
-  finger_ptr_list[2]->controller.Ineg_offset[0] = 5.0f;
-  finger_ptr_list[2]->controller.Ineg_offset[1] = 10.0f;
-  finger_ptr_list[2]->controller.Ineg_offset[2] = 2.0f;
-  finger_ptr_list[2]->controller.bl_current[0] = 60.0f;
-  finger_ptr_list[2]->controller.bl_current[1] = 50.0f;
-  finger_ptr_list[2]->controller.bl_current[2] = 70.0f;
-  finger_ptr_list[2]->controller.bl_cycle[0] = 4;
-  finger_ptr_list[2]->controller.bl_cycle[1] = 4;
-  finger_ptr_list[2]->controller.bl_cycle[2] = 2;
-  finger_ptr_list[2]->controller.bl_ang[0] = 0.01f;
-  finger_ptr_list[2]->controller.bl_ang[1] = 0.02f;
-  finger_ptr_list[2]->controller.bl_ang[2] = 0.01f;
-
-  // gravity [-9.81 0 0]
-  // finger_ptr_list[0]->controller.K_d[0] = 1500.0f;
-  // finger_ptr_list[0]->controller.K_d[1] = 500.0f;
-  // finger_ptr_list[0]->controller.K_d[2] = 4500.0f;
-  // finger_ptr_list[0]->controller.D_d[0] = 5.0f;
-  // finger_ptr_list[0]->controller.D_d[1] = 10.0f;
-  // finger_ptr_list[0]->controller.D_d[2] = 200.0f;
-  // finger_ptr_list[0]->controller.G_i[0] = 000.0f;
-  // finger_ptr_list[0]->controller.G_i[1] = 000.0f;
-  // finger_ptr_list[0]->controller.G_i[2] = 000.0f;
-  // finger_ptr_list[0]->controller.ffd_acc[0] = 0.0f;
-  // finger_ptr_list[0]->controller.ffd_acc[1] = 0.0f;
-  // finger_ptr_list[0]->controller.ffd_acc[2] = 0.0f;
-  // finger_ptr_list[0]->controller.ffd_vel[0] = 100.0f;
-  // finger_ptr_list[0]->controller.ffd_vel[1] = 0.0f;
-  // finger_ptr_list[0]->controller.ffd_vel[2] = 2.0f;
-  // finger_ptr_list[0]->controller.Ipos_offset[0] = 0.0f;
-  // finger_ptr_list[0]->controller.Ipos_offset[1] = 0.0f;
-  // finger_ptr_list[0]->controller.Ipos_offset[2] = 0.0f;
-  // finger_ptr_list[0]->controller.Ineg_offset[0] = 0.0f;
-  // finger_ptr_list[0]->controller.Ineg_offset[1] = 0.0f;
-  // finger_ptr_list[0]->controller.Ineg_offset[2] = 0.0f;
-
-  // finger_ptr_list[1]->controller.K_d[0] = 750.0f;   // 800.0f;
-  // finger_ptr_list[1]->controller.K_d[1] = 850.0f;   // 800.0f;
-  // finger_ptr_list[1]->controller.K_d[2] = 15000.0f; // 2000.0f;
-  // finger_ptr_list[1]->controller.D_d[0] = 8.0f;     // 25.0f;
-  // finger_ptr_list[1]->controller.D_d[1] = 30.0f;    // 25.0f;
-  // finger_ptr_list[1]->controller.D_d[2] = 500.0f;   // 2.0f;
-  // finger_ptr_list[1]->controller.G_i[0] = 000.0f;
-  // finger_ptr_list[1]->controller.G_i[1] = 000.0f;
-  // finger_ptr_list[1]->controller.G_i[2] = 000.0f;
-  // finger_ptr_list[1]->controller.ffd_acc[0] = 0.0f;
-  // finger_ptr_list[1]->controller.ffd_acc[1] = 0.0f;
-  // finger_ptr_list[1]->controller.ffd_acc[2] = 0.0f;
-  // finger_ptr_list[1]->controller.ffd_vel[0] = 0.0f;
-  // finger_ptr_list[1]->controller.ffd_vel[1] = 1.0f;
-  // finger_ptr_list[1]->controller.ffd_vel[2] = 0.0f;
-  // finger_ptr_list[1]->controller.Ipos_offset[0] = 3.0f;
-  // finger_ptr_list[1]->controller.Ipos_offset[1] = 0.0f;
-  // finger_ptr_list[1]->controller.Ipos_offset[2] = 0.0f;
-  // finger_ptr_list[1]->controller.Ineg_offset[0] = 0.0f;
-  // finger_ptr_list[1]->controller.Ineg_offset[1] = 0.0f;
-  // finger_ptr_list[1]->controller.Ineg_offset[2] = 0.0f;
-
-  // finger_ptr_list[2]->controller.K_d[0] = 1500.0f;  // 800.0f;
-  // finger_ptr_list[2]->controller.K_d[1] = 1500.0f;  // 800.0f;
-  // finger_ptr_list[2]->controller.K_d[2] = 20000.0f; // 2000.0f;
-  // finger_ptr_list[2]->controller.D_d[0] = 15.0f;    // 25.0f;
-  // finger_ptr_list[2]->controller.D_d[1] = 80.0f;    // 25.0f;
-  // finger_ptr_list[2]->controller.D_d[2] = 480.0f;   // 2.0f;
-  // finger_ptr_list[2]->controller.G_i[0] = 000.0f;
-  // finger_ptr_list[2]->controller.G_i[1] = 000.0f;
-  // finger_ptr_list[2]->controller.G_i[2] = 000.0f;
-  // finger_ptr_list[2]->controller.ffd_acc[0] = 2.0f;
-  // finger_ptr_list[2]->controller.ffd_acc[1] = 0.0f;
-  // finger_ptr_list[2]->controller.ffd_acc[2] = 0.0f;
-  // finger_ptr_list[2]->controller.ffd_vel[0] = 8.0f;
-  // finger_ptr_list[2]->controller.ffd_vel[1] = 5.0f;
-  // finger_ptr_list[2]->controller.ffd_vel[2] = 2.0f;
-  // finger_ptr_list[2]->controller.Ipos_offset[0] = 0.0f;
-  // finger_ptr_list[2]->controller.Ipos_offset[1] = 0.0f;
-  // finger_ptr_list[2]->controller.Ipos_offset[2] = 15.0f;
-  // finger_ptr_list[2]->controller.Ineg_offset[0] = 0.0f;
-  // finger_ptr_list[2]->controller.Ineg_offset[1] = 0.0f;
-  // finger_ptr_list[2]->controller.Ineg_offset[2] = 0.0f;
-
-  // StateResp initialization
-  // ------------------------------------------------------ //
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    memset(&finger_ptr_list[i]->finger_SR, 0, sizeof(StateResp));
-    memset(&finger_ptr_list[i]->joint_SR, 0, sizeof(StateResp));
-    memset(&finger_ptr_list[i]->tf_PSens_SR, 0, sizeof(StateResp));
-
-    // finger_ptr_list[i]->finger_SR.freq = 1.0f;
-    // finger_ptr_list[i]->finger_SR.resp_switch = true;
-  }
-
-  // CAN initialization
-  // ------------------------------------------------------ //
-  CAN_Queue_Init(&can_rx_queue);
-  CAN_Queue_Init(&can_tx_queue);
-  CAN1_FilterInit(0,                     // Bank
-                  CAN_FILTERMODE_IDMASK, // Mode
-                  CAN_FILTERSCALE_16BIT, // Scale
-                  0x0000,                // FilterIdHigh
-                  0x0000,                // FilterIdLow
-                  0x0000,                // MaskIdHigh
-                  0x0000,                // MaskIdLow
-                  CAN_FILTER_FIFO0,      // FIFOx
-                  ENABLE);               // Activation
-
-  // For testing
-  // /////////////////////////////////////////
-  // float omega = 2.0f * 3.14159f / 2.0f;
-  // for (int i = 0; i < 50; i++)
-  // {
-  //   TrajectoryPoint point1;
-  //   point1.time = i * 0.3f + 0.5f;
-  //   point1.pos = 0.2 * sinf(omega * point1.time);
-  //   point1.vel = 0.2 * omega * cosf(omega * point1.time);
-
-  //   TrajectoryPoint point2;
-  //   point2.time = i * 0.3f + 0.5f;
-  //   point2.pos = 0.2 * sinf(omega * point2.time) + 0.6f;
-  //   point2.vel = 0.2 * omega * cosf(omega * point2.time);
-
-  //   TrajectoryPoint point3;
-  //   point3.time = i * 0.3f + 0.5f;
-  //   point3.pos = 0.2 * sinf(omega * point3.time) - 0.3f;
-  //   point3.vel = 0.2 * omega * cosf(omega * point3.time);
-
-  //   TrajectoryQueue_Push(&finger_ptr_list[0]->controller.traj_intp[0], &point2);
-  //   TrajectoryQueue_Push(&finger_ptr_list[0]->controller.traj_intp[1], &point2);
-  //   TrajectoryQueue_Push(&finger_ptr_list[0]->controller.traj_intp[2], &point1);
-
-  //   TrajectoryQueue_Push(&finger_ptr_list[1]->controller.traj_intp[0], &point3);
-  //   TrajectoryQueue_Push(&finger_ptr_list[1]->controller.traj_intp[1], &point2);
-  //   TrajectoryQueue_Push(&finger_ptr_list[1]->controller.traj_intp[2], &point1);
-
-  //   TrajectoryQueue_Push(&finger_ptr_list[2]->controller.traj_intp[0], &point2);
-  //   TrajectoryQueue_Push(&finger_ptr_list[2]->controller.traj_intp[1], &point2);
-  //   TrajectoryQueue_Push(&finger_ptr_list[2]->controller.traj_intp[2], &point1);
-  // }
-
-  // // for (int i = 0; i < FINGER_NUM; i++)
-  // // {
-  // //   finger_ptr_list[i]->controller.control_mode = FINGER_POS_CTRL;
-  // //   for (int j = 0; j < MAX_JOINT_NUM; j++)
-  // //     finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled = true;
-  // // }
-
-  // for (int i = 0; i < 3; i++)
-  // {
-  //   finger_ptr_list[i]->controller.control_mode = FINGER_POS_CTRL;
-  //   for (int j = 0; j < 3; j++)
-  //   {
-  //     finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled = true;
-  //     TrajectoryPoint first_point;
-  //     TrajectoryPoint second_point;
-  //     TrajectoryPoint current_point;
-  //     current_point.time = 0.0f;
-  //     current_point.pos = finger_ptr_list[i]->finger.cur_q[j];
-  //     current_point.vel = 0.0f;
-
-  //     if (TrajectoryQueue_Pop(&finger_ptr_list[i]->controller.traj_intp[j].queue, &first_point))
-  //     {
-  //       // if (TrajectoryQueue_Pop(&finger_ptr_list[i]->controller.traj_intp[j].queue, &second_point))
-  //       // {
-  //       // }
-  //       if (first_point.time > 0.0f)
-  //       {
-  //         HAL_GPIO_TogglePin(GPIOD, LD3_Pin);
-  //         finger_ptr_list[i]->controller.traj_intp[j].start_point = current_point;
-  //         finger_ptr_list[i]->controller.traj_intp[j].end_point = first_point;
-  //         finger_ptr_list[i]->controller.traj_intp[j].cur_time = 0.0f;
-  //       }
-  //     }
-  //   }
-  // }
-
-  // End of variables initialization
-  // ------------------------------------------------------ //
-  HAL_Delay(500);
-
-  if (!Hand_Enable(&hand))
-    Hand_Halt();
-  HAL_Delay(100);
-
-  // Reseed position, observer and velocity history after the startup delays.
-  if (!Hand_FirstFrame(&hand))
-    Hand_Halt();
-  Hand_ApplyFeedback(&hand.frame, true);
-
-  if (HAL_CAN_Start(&hcan1) != HAL_OK ||
-      HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING) != HAL_OK)
-  {
-    Hand_Fail(&hand, HAND_CAN_START, DXL_OK);
-    Hand_Halt();
-  }
-  if (HAL_TIM_Base_Start_IT(&htim7) != HAL_OK ||
-      HAL_TIM_Base_Start(&htim13) != HAL_OK ||
-      __HAL_TIM_GET_AUTORELOAD(&htim6) + 1u != HAND_PERIOD_US)
-    Hand_Halt();
-
-  // Discard the init update event. Start the periodic schedule only now.
-  __HAL_TIM_SET_COUNTER(&htim6, 0);
-  __HAL_TIM_CLEAR_FLAG(&htim6, TIM_FLAG_UPDATE);
-  hand.scheduledUs = Hand_NowUs();
-  if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
-    Hand_Halt();
-
+  App_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -714,104 +112,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
-    if (Hand_CheckFault(&hand))
-      Hand_Halt();
-
-    // Retain the existing button status indication (the input is noisy).
-    if (exc_btn_isPressed || HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET)
-      hand_error_code |= ERR_EXCEPTION_BUTTON_PRESSED;
-
-    if (hand.sequence != hand.consumed)
-    {
-      if (!Hand_Step(&hand, goal_current_list, Hand_Compute))
-        Hand_Halt();
-      time_pass = (int)(hand.elapsedUs / 100u);
-      continue;
-    }
-
-    // Service bounded CAN work and yield to a tick between messages.
-    CAN_Frame rx_frame;
-    for (unsigned n = 0; n < CAN_RX_BUDGET && hand.sequence == hand.consumed &&
-         !Hand_CheckFault(&hand) && CAN_Queue_Pop(&can_rx_queue, &rx_frame); ++n)
-    {
-      // Parse CAN frame and update variables
-      switch (rx_frame.id)
-      {
-      case CANID_PING_REQ:
-        CAN_Parsing_PingReq(&rx_frame);
-        break;
-      case CANID_FINGER_MODE:
-        CAN_Parsing_FgrMode(&rx_frame);
-        break;
-      case CANID_FINGER_MODE_TRIG:
-        CAN_Parsing_FgrModeTrig(&rx_frame);
-        break;
-      case CANID_JOINT_POS_CMD:
-        CAN_Parsing_JntPosCmd(&rx_frame);
-        break;
-      case CANID_JOINT_POS_CMD_ENABLE:
-        CAN_Parsing_JntPosCmdEnable(&rx_frame);
-        break;
-      case CANID_FINGER_CONT_INFO_TRAN:
-        CAN_Parsing_FgrContInfoTran(&rx_frame);
-        break;
-      case CANID_FINGER_CONT_INFO_ROT:
-        CAN_Parsing_FgrContInfoRot(&rx_frame);
-        break;
-      case CANID_FINGER_FORCE_CMD:
-        CAN_Parsing_FgrForceCmd(&rx_frame);
-        break;
-      case CANID_FINGER_TORQUE_CMD:
-        CAN_Parsing_FgrTorqueCmd(&rx_frame);
-        break;
-      case CANID_FINGER_WRENCH_CMD_TRIG:
-        CAN_Parsing_FgrWrenchCmdTrig(&rx_frame);
-        break;
-      case CANID_GRAV_IN_PALM:
-        CAN_Parsing_GravInPalm(&rx_frame);
-        break;
-      case CANID_SETTING_STALLED_PARAM:
-        CAN_Parsing_SettingStalled(&rx_frame);
-        break;
-      case CANID_SETTING_RESP_FINGER_STATE:
-        CAN_Parsing_SettingFgrStateResp(&rx_frame);
-        break;
-      case CANID_SETTING_RESP_JOINT_STATE:
-        CAN_Parsing_SettingJntStateResp(&rx_frame);
-        break;
-      case CANID_SETTING_RESP_TFPSENS:
-        CAN_Parsing_SettingTfPSensResp(&rx_frame);
-        break;
-      case CANID_CLEAR_WARNING:
-        CAN_Parsing_ClearWarning(&rx_frame);
-        break;
-      default:
-        break;
-      }
-    }
-    if (hand.sequence != hand.consumed || Hand_CheckFault(&hand))
-      continue;
-    CAN_AddRespMsg_FgrState();
-    if (hand.sequence != hand.consumed || Hand_CheckFault(&hand))
-      continue;
-    CAN_AddRespMsg_JntState();
-    if (hand.sequence != hand.consumed || Hand_CheckFault(&hand))
-      continue;
-    CAN_AddRespMsg_TfPSensState();
-
-    for (unsigned n = 0; n < CAN_TX_BUDGET && hand.sequence == hand.consumed &&
-         !Hand_CheckFault(&hand) && HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0; ++n)
-    {
-      CAN_TxHeaderTypeDef TxHeader;
-      uint32_t TxMailbox;
-      CAN_Frame tx_frame;
-      if (!CAN_Queue_Pop(&can_tx_queue, &tx_frame))
-        break;
-      CAN_TxheaderSetup(&TxHeader, tx_frame.id, 0, CAN_ID_STD, CAN_RTR_DATA, tx_frame.dlc, DISABLE);
-      if (HAL_CAN_AddTxMessage(&hcan1, &TxHeader, tx_frame.data, &TxMailbox) != HAL_OK)
-        Hand_Fail(&hand, HAND_CAN_TX, DXL_OK);
-    }
+    App_Poll();
   }
   /* USER CODE END 3 */
 }
@@ -862,1042 +163,214 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-
-void fingerEndPointFK(Finger *finger, int finger_idx, float end_point[3])
-{
-  float end[3] = {};
-  if (finger_idx == thumb_idx)
-  {
-    // thumb forward kinematics
-    float s1 = sinf(finger->cur_q[0]);
-    float c1 = cosf(finger->cur_q[0]);
-    float s2 = sinf(finger->cur_q[1]);
-    float c2 = cosf(finger->cur_q[1]);
-    float s23 = sinf(finger->cur_q[1] + finger->cur_q[2]);
-    float c23 = cosf(finger->cur_q[1] + finger->cur_q[2]);
-    float temp1 = THUMB_DH_A2 * s2 + THUMB_DH_A3 * s23;
-    float temp2 = THUMB_DH_A1 + THUMB_DH_A2 * c2 + THUMB_DH_A3 * c23;
-    end[0] = c1 * temp2 - 0.5f * s1 * temp1;
-    end[1] = s1 * temp2 + 0.5f * c1 * temp1;
-    end[2] = -0.8660254 * temp1; // sqrt(3)/2 = 0.8660254
-  }
-  else if (finger_idx == index_idx)
-  {
-    // index finger forward kinematics
-    float s1 = sinf(finger->cur_q[0]);
-    float c1 = cosf(finger->cur_q[0]);
-    float s2 = sinf(finger->cur_q[1]);
-    float c2 = cosf(finger->cur_q[1]);
-    float s23 = sinf(finger->cur_q[1] + finger->cur_q[2]);
-    float c23 = cosf(finger->cur_q[1] + finger->cur_q[2]);
-    float temp1 = INDEX_DH_A1 + INDEX_DH_A2 * c2 + INDEX_DH_A3 * c23;
-    end[0] = temp1 * c1;
-    end[1] = temp1 * s1;
-    end[2] = INDEX_DH_A2 * s2 + INDEX_DH_A3 * s23;
-  }
-  else if (finger_idx == middle_idx)
-  {
-    // middle finger forward kinematics
-    float s1 = sinf(finger->cur_q[0]);
-    float c1 = cosf(finger->cur_q[0]);
-    float s2 = sinf(finger->cur_q[1]);
-    float c2 = cosf(finger->cur_q[1]);
-    float s23 = sinf(finger->cur_q[1] + finger->cur_q[2]);
-    float c23 = cosf(finger->cur_q[1] + finger->cur_q[2]);
-    float temp1 = MIDDLE_DH_A1 + MIDDLE_DH_A2 * c2 + MIDDLE_DH_A3 * c23;
-    end[0] = temp1 * c1;
-    end[1] = temp1 * s1;
-    end[2] = MIDDLE_DH_A2 * s2 + MIDDLE_DH_A3 * s23;
-  }
-
-  applyTransformation(&finger->tf_PS, end, end_point);
-}
-
-void computeGoalCurrent(const Finger *finger, FingerController *controller)
-{
-  for (int i = 0; i < finger->joint_num; i++)
-  {
-    float tau_d = controller->tau_d[i];
-    float ctrl_goal_current = tau_d * SERVO_KT_C1;
-    float total_goal_current;
-
-    // if (fabsf(tau_d) < 0.0002f && cur_q_dot == 0.0f)
-    //   goal_current = tau_d * SERVO_KT_C1; // in mA
-    // else if (cur_q_dot > 0.0f)
-    //   goal_current = tau_d * SERVO_KT_C1 + SERVO_KT_C2_POS + 0.5f * cur_q_dot; // in mA
-    // else if (cur_q_dot < 0.0f)
-    //   goal_current = tau_d * SERVO_KT_C1 + SERVO_KT_C2_NEG + 0.5f * cur_q_dot; // in mA
-    // else
-    //   goal_current = tau_d * SERVO_KT_C1;
-
-    int sign_tau_d = (tau_d >= 0) - (tau_d <= 0);
-    float I_coulomb = 0.0f;
-    if (fabsf(controller->err_q[i]) > controller->bl_ang[i])
-    {
-      controller->bl_trig_cntr[i] = fminf(controller->bl_trig_cntr[i] + 1, DEADZONE_TRIG_CNTR);
-
-      // if (controller->bl_trig_cntr[i] >= DEADZONE_TRIG_CNTR)
-      if (1)
-      {
-        if (sign_tau_d > 0)
-          I_coulomb = controller->Ipos_offset[i];
-        else if (sign_tau_d < 0)
-          I_coulomb = controller->Ineg_offset[i];
-        // total_goal_current = ctrl_goal_current +
-        //                      I_coulomb * sign_tau_d +
-        //                      controller->ffd_vel[i] * controller->traj_intp[i].q_dot_cmd +
-        //                      controller->ffd_acc[i] * controller->traj_intp[i].q_dot2_cmd;
-        // controller->prev_goal_current[i] = total_goal_current;
-      }
-    }
-    // else
-    // {
-    //   controller->bl_trig_cntr[i] = fmaxf(controller->bl_trig_cntr[i] - 1, -1);
-
-    //   if (controller->bl_trig_cntr[i] < 0)
-    //   // if (1)
-    //   {
-    //     if (ctrl_goal_current == 0.0f)
-    //       total_goal_current = 0.0f;
-    //     else
-    //       // total_goal_current = controller->prev_goal_current[i];
-    //       total_goal_current = grav_goal_current;
-    //   }
-    // }
-
-    if (controller->control_mode == FINGER_POS_CTRL)
-    {
-      total_goal_current = ctrl_goal_current +
-                           I_coulomb * sign_tau_d +
-                           controller->ffd_vel[i] * controller->traj_intp[i].q_dot_cmd +
-                           controller->ffd_acc[i] * controller->traj_intp[i].q_dot2_cmd;
-
-      controller->cur_sign[i] = (total_goal_current > 4.0f) ? 1 : ((total_goal_current < -4.0f) ? -1 : 0);
-      controller->dir_changed[i] = (controller->cur_sign[i] != 0 &&
-                                    controller->prev_sign[i] != 0 &&
-                                    controller->cur_sign[i] != controller->prev_sign[i]);
-      if (controller->cur_sign[i] != 0)
-        controller->prev_sign[i] = controller->cur_sign[i];
-
-      if (controller->dir_changed[i] &&
-          controller->bl_state[i] == BL_STATE_NORMAL)
-      {
-        controller->bl_state[i] = BL_STATE_CROSSING;
-        controller->bl_cntr[i] = controller->bl_cycle[i];
-      }
-
-      if (controller->bl_state[i] == BL_STATE_CROSSING)
-      {
-        controller->bl_cntr[i] -= 1;
-        if (controller->bl_cntr[i] <= 0)
-        {
-          controller->bl_state[i] = BL_STATE_NORMAL;
-        }
-        controller->goal_current[i] = controller->bl_current[i] * controller->prev_sign[i];
-      }
-      else
-        controller->goal_current[i] = total_goal_current;
-
-      // controller->goal_current[i] = total_goal_current;
-    }
-    else // if (controller->control_mode == FINGER_FORCE_CTRL)
-    {
-      controller->goal_current[i] = ctrl_goal_current;
-    }
-  }
-}
-
-static uint32_t Hand_NowUs(void)
+/* Board services used by App_Init and App_Poll. */
+static uint32_t Board_NowUs(void)
 {
   return __HAL_TIM_GET_COUNTER(&htim2);
 }
 
+DXL_Bus *Board_Init(DXL_BusConfig *config)
+{
+  servoBound = true;
+  if (HAL_TIM_Base_Start(&htim2) != HAL_OK)
+    Error_Handler();
+  *config = (DXL_BusConfig){&huart6, GPIOD, GPIO_PIN_15, Board_NowUs};
+  return &dxl;
+}
+
+bool Board_StartTimers(uint32_t controlPeriodUs)
+{
+  if (HAL_TIM_Base_Start_IT(&htim7) != HAL_OK ||
+      HAL_TIM_Base_Start(&htim13) != HAL_OK ||
+      __HAL_TIM_GET_AUTORELOAD(&htim6) + 1u != controlPeriodUs)
+    return false;
+  __HAL_TIM_SET_COUNTER(&htim6, 0);
+  __HAL_TIM_CLEAR_FLAG(&htim6, TIM_FLAG_UPDATE);
+  App_OnControlStart(Board_NowUs());
+  return HAL_TIM_Base_Start_IT(&htim6) == HAL_OK;
+}
+
+bool Board_ButtonPressed(void)
+{
+  return exc_btn_isPressed || HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET;
+}
+
+void Board_DelayMs(uint32_t ms)
+{
+  HAL_Delay(ms);
+}
+
+/* CAN1 filter, FIFO0 notifications and transmit mailboxes. */
+bool Board_ConfigureCAN(void)
+{
+  CAN_FilterTypeDef filter = {
+      .FilterBank = 0, .FilterMode = CAN_FILTERMODE_IDMASK,
+      .FilterScale = CAN_FILTERSCALE_16BIT, .FilterFIFOAssignment = CAN_FILTER_FIFO0,
+      /* STM32F407 shares 28 filter banks. Bank 0 must belong to CAN1. */
+      .SlaveStartFilterBank = 14,
+      .FilterActivation = ENABLE
+  };
+  return HAL_CAN_ConfigFilter(&hcan1, &filter) == HAL_OK;
+}
+
+bool Board_StartCAN(void)
+{
+  return HAL_CAN_Start(&hcan1) == HAL_OK &&
+         HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING) == HAL_OK;
+}
+
+/* Fault mode has one foreground FIFO consumer, independent of both queues. */
+bool Board_StartDiagnosticCAN(void)
+{
+  return Board_ConfigureCAN() && HAL_CAN_Start(&hcan1) == HAL_OK;
+}
+
+bool Board_CanBusOff(void)
+{
+  return (hcan1.Instance->ESR & CAN_ESR_BOFF) != 0;
+}
+
+bool Board_CanRxOverrun(void)
+{
+  return (hcan1.Instance->RF0R & CAN_RF0R_FOVR0) != 0;
+}
+
+bool Board_ReadDiagnostic(CAN_Frame *frame)
+{
+  CAN_RxHeaderTypeDef header;
+  if (!HAL_CAN_GetRxFifoFillLevel(&hcan1, CAN_RX_FIFO0) ||
+      HAL_CAN_GetRxMessage(&hcan1, CAN_RX_FIFO0, &header, frame->data) != HAL_OK ||
+      header.IDE != CAN_ID_STD || header.RTR != CAN_RTR_DATA || header.DLC > 8u)
+    return false;
+  frame->id = header.StdId;
+  frame->dlc = header.DLC;
+  return true;
+}
+
+bool Board_CanSend(void)
+{
+  return HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) > 0;
+}
+
+bool Board_Send(CAN_Frame *frame)
+{
+  CAN_TxHeaderTypeDef header = {
+      .StdId = frame->id, .IDE = CAN_ID_STD, .RTR = CAN_RTR_DATA,
+      .DLC = frame->dlc, .TransmitGlobalTime = DISABLE
+  };
+  uint32_t mailbox;
+  return HAL_CAN_AddTxMessage(&hcan1, &header, frame->data, &mailbox) == HAL_OK;
+}
+
+/* Stop the scheduling sources. Keep the DXL clock and UART/DMA IRQs active. */
+void Board_StopIO(void)
+{
+  __HAL_TIM_DISABLE_IT(&htim6, TIM_IT_UPDATE);
+  __HAL_TIM_DISABLE_IT(&htim7, TIM_IT_UPDATE);
+  (void)HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
+  (void)HAL_CAN_AbortTxRequest(&hcan1, CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2);
+}
+
+/* A sample never waits. Touch DR only after DMA has relinquished the port. */
+bool Board_SampleBusQuiet(void)
+{
+  if (DXL_GetBusState(&dxl).stopping || huart6.RxState != HAL_UART_STATE_READY ||
+      huart6.gState != HAL_UART_STATE_READY ||
+      (huart6.hdmarx->Instance->CR & DMA_SxCR_EN) ||
+      (huart6.hdmatx->Instance->CR & DMA_SxCR_EN))
+    return false;
+  uint32_t sr = huart6.Instance->SR;
+  if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE))
+  {
+    (void)huart6.Instance->DR;
+    return false;
+  }
+  return (sr & USART_SR_TC) != 0;
+}
+
 /* Outside the real-time cycle only. Let pending DMA aborts complete, then
  * observe the RX line for a full quiet interval before clearing quarantine. */
-static bool Hand_BusQuiet(void)
+bool Board_BusQuiet(void)
 {
-  const uint32_t start = Hand_NowUs();
+  const uint32_t start = Board_NowUs();
   uint32_t lastActivity = start;
-  while (Hand_NowUs() - start < 15000u)
+  while (Board_NowUs() - start < 15000u)
   {
-    if (DXL_GetBusState(&dxl).stopping || huart6.RxState != HAL_UART_STATE_READY ||
-        huart6.gState != HAL_UART_STATE_READY ||
-        (huart6.hdmarx->Instance->CR & DMA_SxCR_EN) ||
-        (huart6.hdmatx->Instance->CR & DMA_SxCR_EN))
-    {
-      lastActivity = Hand_NowUs();
-      continue;
-    }
-    uint32_t sr = huart6.Instance->SR;
-    if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE | USART_SR_NE | USART_SR_PE))
-    {
-      (void)huart6.Instance->DR;
-      lastActivity = Hand_NowUs();
-    }
-    else if ((sr & USART_SR_TC) && Hand_NowUs() - lastActivity >= 6000u)
+    if (!Board_SampleBusQuiet())
+      lastActivity = Board_NowUs();
+    else if (Board_NowUs() - lastActivity >= 6000u)
       return true;
   }
   return false;
 }
 
-/* Called only from the foreground. Preserve the first fault before the stop
- * transactions overwrite the bus diagnostics. Restart requires a reset. */
-static void Hand_Halt(void)
+void Board_Fatal(void)
 {
-  __HAL_TIM_DISABLE_IT(&htim6, TIM_IT_UPDATE);
-  __HAL_TIM_DISABLE_IT(&htim7, TIM_IT_UPDATE);
-  (void)HAL_CAN_DeactivateNotification(&hcan1, CAN_IT_RX_FIFO0_MSG_PENDING);
-  if (hand.fault == HAND_OK)
-    Hand_Fail(&hand, HAND_INIT, DXL_ERR_INVALID_PARAM);
-  if (hand.fault == HAND_CAN_RX)
-    hand_error_code |= ERR_CAN_RX_QUEUE_FULL;
-  else if (hand.fault == HAND_CAN_TX)
-    hand_error_code |= ERR_CAN_TX_QUEUE_FULL;
-  else if (hand.fault == HAND_CAN_START)
-    hand_error_code |= ERR_CAN_START;
-  else if (hand.result == DXL_ERR_HW_ALERT)
-    hand_error_code |= ERR_SERVO_SHUTDOWN;
-  else if (hand.result == DXL_ERR_DEADLINE || hand.fault == HAND_SCHEDULE)
-    hand_error_code |= ERR_CONTROL_DEADLINE;
-  else
-    hand_error_code |= ERR_SERVO_RX_FAIL;
-
-  Hand_StopTorque(&hand, Hand_BusQuiet);
   Error_Handler();
 }
 
-static void Hand_ApplyFeedback(const HandFeedback *frame, bool seed)
+/* HAL callbacks. The foreground owns all control and protocol processing. */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 {
-  int axis = 0;
-  for (int i = 0; i < FINGER_NUM; ++i)
-  {
-    FingerSystem *sys = finger_ptr_list[i];
-    for (int j = 0; j < sys->finger.joint_num; ++j, ++axis)
-    {
-      const HandAxisFeedback *a = &frame->axis[axis];
-      cur_ang_list[axis] = a->position_deg;
-      cur_vel_list[axis] = a->velocity_rpm;
-      cur_current_list[axis] = a->current_mA;
-      Hand_UpdateJoint(&sys->finger, j, a, seed);
-      if (seed)
-      {
-        sys->controller.est_z1[j] = sys->finger.cur_q[j];
-        sys->controller.est_z2[j] = 0.0f;
-        sys->controller.est_z3[j] = 0.0f;
-      }
-    }
-  }
+  if (tim == &htim6)
+    App_OnControlTick(Board_NowUs());
+  else if (tim == &htim7)
+    App_OnReportTick();
 }
 
-static void Hand_Compute(const HandFeedback *frame, float *goals)
+void HAL_GPIO_EXTI_Callback(uint16_t pin)
 {
-  Hand_ApplyFeedback(frame, false);
-  for (int i = 0; i < FINGER_NUM; i++)
-    updateFingerGravity(&finger_ptr_list[i]->finger, g_palm);
-
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    updateFingerDynamics(&finger_ptr_list[i]->finger);
-  }
-
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if (finger_ptr_list[i]->controller.control_mode == FINGER_POS_CTRL)
-    {
-      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-      {
-        jointCmdGeneration(&finger_ptr_list[i]->controller.traj_intp[j], finger_ptr_list[i]->controller.control_period);
-        if (finger_ptr_list[i]->controller.traj_intp[j].traj_progress < 0.9999f &&
-            finger_ptr_list[i]->controller.traj_intp[j].traj_progress > 0.01f &&
-            finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled == false)
-        {
-          finger_ptr_list[i]->controller.warning_code[j] |= WARNING_TRAJ_ABORTED;
-        }
-      }
-
-      fingerEndPointFK(&finger_ptr_list[i]->finger, i, finger_ptr_list[i]->controller.p_cmd);
-      jointAngController_InvDym(&finger_ptr_list[i]->finger, &finger_ptr_list[i]->controller);
-    }
-    else if (finger_ptr_list[i]->controller.control_mode == FINGER_FORCE_CTRL)
-    {
-      FingerController *ctrl = &finger_ptr_list[i]->controller;
-      ForceRamp_Update(&ctrl->f_ramp_force,
-                       &ctrl->f_cmd_org[0],
-                       ctrl->force_ramp_rate,
-                       ctrl->control_period,
-                       ctrl->contact_f_num_force);
-
-      ForceRamp_Update(&ctrl->f_ramp_torque,
-                       &ctrl->f_cmd_org[ctrl->contact_f_num_force],
-                       ctrl->torque_ramp_rate,
-                       ctrl->control_period,
-                       ctrl->contact_f_num_torque);
-
-      float force_cmd[6] = {0};
-      for (int j = 0; j < ctrl->contact_f_num_force; j++)
-        force_cmd[j] = ctrl->f_ramp_force.f_cmd[j];
-      for (int j = 0; j < ctrl->contact_f_num_torque; j++)
-        force_cmd[ctrl->contact_f_num_force + j] = ctrl->f_ramp_torque.f_cmd[j];
-
-      if (!computeProjF_4x3_FR(&finger_ptr_list[i]->finger, ctrl, force_cmd))
-      {
-        Hand_Fail(&hand, HAND_COMPUTE, DXL_ERR_INVALID_PARAM);
-        return;
-      }
-      fingerForceCtrl_Open(&finger_ptr_list[i]->finger, ctrl);
-    }
-    else if (finger_ptr_list[i]->controller.control_mode == FINGER_IDLE)
-    {
-      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-      {
-        finger_ptr_list[i]->controller.tau_d[j] = 0.0f;
-      }
-    }
-    else
-    {
-      Hand_Fail(&hand, HAND_COMPUTE, DXL_ERR_INVALID_PARAM);
-      return;
-    }
-  }
-
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    computeGoalCurrent(&finger_ptr_list[i]->finger, &finger_ptr_list[i]->controller);
-  }
-  int axis = 0;
-  for (int i = 0; i < FINGER_NUM; ++i)
-    for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; ++j)
-      goals[axis++] = finger_ptr_list[i]->controller.goal_current[j];
-}
-
-// CAN1 parsing function
-// ---------------------------------------------------------- //
-void CAN_Parsing_PingReq(CAN_Frame *frame)
-{
-  (void)frame;
-  uint8_t data[8] = {};
-  addCANMsgToQueue(CANID_PING_RESP, 8, data);
-}
-
-void CAN_Parsing_FgrMode(CAN_Frame *frame)
-{
-  int finger_ID = frame->data[0];
-  if (finger_ID >= 0 && finger_ID < FINGER_NUM)
-  {
-    finger_ptr_list[finger_ID]->controller.control_mode_buffer = frame->data[1];
-  }
-  else
-    return;
-}
-
-void CAN_Parsing_FgrModeTrig(CAN_Frame *frame)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if ((frame->data[0] & (1 << i)) != 0)
-    {
-      if (finger_ptr_list[i]->controller.control_mode != FINGER_POS_CTRL &&
-          finger_ptr_list[i]->controller.control_mode_buffer == FINGER_POS_CTRL)
-      {
-
-        for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-        {
-          TrajectoryPoint current_point = {};
-          current_point.pos = finger_ptr_list[i]->finger.cur_q[j];
-          current_point.vel = 0.0f;
-          current_point.time = 0.0f;
-          if (finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled == true)
-          {
-            if (!firstSectionUpdate(&finger_ptr_list[i]->controller.traj_intp[j], &current_point))
-            {
-              // Clear the trajectory queue
-              // finger_ptr_list[i]->controller.traj_intp[j].queue.count = 0;
-              // finger_ptr_list[i]->controller.traj_intp[j].queue.head = 0;
-              // finger_ptr_list[i]->controller.traj_intp[j].queue.tail = 0;
-              // finger_ptr_list[i]->controller.traj_intp[j].traj_progress = 0.0f;
-
-              finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled = false;
-              finger_ptr_list[i]->controller.traj_intp[j].end_point = current_point;
-
-              finger_ptr_list[i]->controller.warning_code[j] |= WARNING_NO_TRAJ_IN_QUEUE;
-            }
-          }
-          else
-          {
-            finger_ptr_list[i]->controller.traj_intp[j].end_point = current_point;
-          }
-        }
-      }
-      else if (finger_ptr_list[i]->controller.control_mode == FINGER_POS_CTRL &&
-               finger_ptr_list[i]->controller.control_mode_buffer != FINGER_POS_CTRL)
-      {
-        for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-        {
-          // Clear the trajectory queue
-          finger_ptr_list[i]->controller.traj_intp[j].queue.count = 0;
-          finger_ptr_list[i]->controller.traj_intp[j].queue.head = 0;
-          finger_ptr_list[i]->controller.traj_intp[j].queue.tail = 0;
-          finger_ptr_list[i]->controller.traj_intp[j].traj_progress = 0.0f;
-          finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled = false;
-        }
-      }
-
-      if (finger_ptr_list[i]->controller.control_mode == FINGER_FORCE_CTRL &&
-          finger_ptr_list[i]->controller.control_mode_buffer != FINGER_FORCE_CTRL)
-      {
-        // HAL_GPIO_WritePin(GPIOD, GPIO_PIN_11, GPIO_PIN_SET);
-        ForceRamp_Reset(&finger_ptr_list[i]->controller.f_ramp_force, 3);
-        ForceRamp_Reset(&finger_ptr_list[i]->controller.f_ramp_torque, 3);
-        memset(&finger_ptr_list[i]->controller.f_cmd_buffer, 0, sizeof(finger_ptr_list[i]->controller.f_cmd_buffer));
-        memset(&finger_ptr_list[i]->controller.f_cmd_org, 0, sizeof(finger_ptr_list[i]->controller.f_cmd_org));
-        memset(&finger_ptr_list[i]->controller.f_cmd_proj, 0, sizeof(finger_ptr_list[i]->controller.f_cmd_proj));
-        finger_ptr_list[i]->controller.contact_f_num_force = 0;
-        finger_ptr_list[i]->controller.contact_f_num_torque = 0;
-      }
-
-      finger_ptr_list[i]->controller.control_mode = finger_ptr_list[i]->controller.control_mode_buffer;
-    }
-  }
-}
-
-void CAN_Parsing_JntPosCmd(CAN_Frame *frame)
-{
-  int finger_ID = frame->data[0];
-  int joint_ID = frame->data[1];
-  if (finger_ID >= 0 && finger_ID < FINGER_NUM)
-  {
-    if (joint_ID >= 0 && joint_ID < finger_ptr_list[finger_ID]->finger.joint_num)
-    {
-      TrajectoryPoint cmd_point;
-      uint16_t time = (uint16_t)(((uint16_t)frame->data[2]) |
-                                 ((uint16_t)frame->data[3] << 8));
-      int16_t pos = (int16_t)(((uint16_t)frame->data[4]) |
-                              ((uint16_t)frame->data[5] << 8));
-      int16_t vel = (int16_t)(((uint16_t)frame->data[6]) |
-                              ((uint16_t)frame->data[7] << 8));
-
-      cmd_point.time = (float)time * CAN_TIME_RESOLUTION;
-      cmd_point.pos = (float)pos * CAN_POS_RESOLUTION;
-      cmd_point.vel = (float)vel * CAN_VEL_RESOLUTION;
-      if (!TrajectoryQueue_Push(&finger_ptr_list[finger_ID]->controller.traj_intp[joint_ID].queue, &cmd_point))
-      {
-        // error_code |= ERR_TRAJECTORY_QUEUE_FULL;
-        finger_ptr_list[finger_ID]->controller.warning_code[joint_ID] |= WARNING_TRAJECTORY_QUEUE_FULL;
-        return;
-      }
-      else
-      {
-        finger_ptr_list[finger_ID]->controller.traj_intp[joint_ID].final_time = cmd_point.time;
-        return;
-      }
-    }
-    else
-      return;
-  }
-  else
-    return;
-}
-
-void CAN_Parsing_JntPosCmdEnable(CAN_Frame *frame)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-    {
-      if (finger_ptr_list[i]->controller.control_mode == FINGER_POS_CTRL)
-      {
-        // First time to enable the trajectory interpolation
-        if ((finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled == false) &&
-            ((frame->data[0] & (1 << i)) != 0))
-        {
-          TrajectoryPoint current_point = {};
-          current_point.time = 0.0f;
-          current_point.pos = finger_ptr_list[i]->controller.traj_intp[j].end_point.pos;
-          current_point.vel = 0.0f;
-          if (!firstSectionUpdate(&finger_ptr_list[i]->controller.traj_intp[j], &current_point))
-          {
-            // Clear the trajectory queue
-            // finger_ptr_list[i]->controller.traj_intp[j].queue.count = 0;
-            // finger_ptr_list[i]->controller.traj_intp[j].queue.head = 0;
-            // finger_ptr_list[i]->controller.traj_intp[j].queue.tail = 0;
-            // finger_ptr_list[i]->controller.traj_intp[j].traj_progress = 0.0f;
-            finger_ptr_list[i]->controller.warning_code[j] |= WARNING_NO_TRAJ_IN_QUEUE;
-          }
-        }
-        // Disable the trajectory interpolation and hold the current position
-        else if ((finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled == true) &&
-                 ((frame->data[0] & (1 << i)) == 0))
-        {
-          // Clear the trajectory queue
-          finger_ptr_list[i]->controller.traj_intp[j].queue.count = 0;
-          finger_ptr_list[i]->controller.traj_intp[j].queue.head = 0;
-          finger_ptr_list[i]->controller.traj_intp[j].queue.tail = 0;
-
-          // Set the endpoint as the current position command
-          finger_ptr_list[i]->controller.traj_intp[j].end_point.pos = finger_ptr_list[i]->controller.traj_intp[j].q_cmd;
-          finger_ptr_list[i]->controller.traj_intp[j].end_point.time = finger_ptr_list[i]->controller.traj_intp[j].cur_time;
-          finger_ptr_list[i]->controller.traj_intp[j].end_point.vel = 0.0f;
-        }
-      }
-
-      finger_ptr_list[i]->controller.traj_intp[j].queue_is_enabled = (frame->data[0] >> i) & 1;
-    }
-  }
-}
-
-void CAN_Parsing_FgrContInfoTran(CAN_Frame *frame)
-{
-  int finger_ID = frame->data[0];
-
-  if (finger_ID >= 0 && finger_ID < FINGER_NUM)
-  {
-    // wrench basis part
-    int f_num = 0;
-    for (int i = 5; i >= 0; i--)
-    {
-      bool val = (frame->data[1] >> i) & 1;
-      finger_ptr_list[finger_ID]->finger.sensors.wrench_basis[5 - i] = val;
-      if (val)
-        f_num++;
-    }
-    finger_ptr_list[finger_ID]->finger.sensors.contact_f_num = f_num;
-
-    int f_num_force = 0, f_num_torque = 0;
-    for (int i = 0; i < 3; i++)
-    {
-      if (finger_ptr_list[finger_ID]->finger.sensors.wrench_basis[i])
-        f_num_force++;
-    }
-    for (int i = 3; i < 6; i++)
-    {
-      if (finger_ptr_list[finger_ID]->finger.sensors.wrench_basis[i])
-        f_num_torque++;
-    }
-    finger_ptr_list[finger_ID]->controller.contact_f_num_force = f_num_force;
-    finger_ptr_list[finger_ID]->controller.contact_f_num_torque = f_num_torque;
-
-    // tf_SensC part
-    // int8_t x = frame->data[2];
-    // int8_t y = frame->data[3];
-    // int8_t z = frame->data[4];
-    // int8_t roll = frame->data[5];
-    // int8_t pitch = frame->data[6];
-    // int8_t yaw = frame->data[7];
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[0] = x * CAN_TF_TRANS_RESOLUTION;                         // x
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[1] = y * CAN_TF_TRANS_RESOLUTION;   // y
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[2] = z * CAN_TF_TRANS_RESOLUTION;   // z
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[3] = roll * CAN_TF_ROT_RESOLUTION;  // roll
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[4] = pitch * CAN_TF_ROT_RESOLUTION; // pitch
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[5] = yaw * CAN_TF_ROT_RESOLUTION;   // yaw
-
-    int16_t x = (int16_t)(((uint16_t)frame->data[2]) |
-                          ((uint16_t)frame->data[3] << 8));
-    int16_t y = (int16_t)(((uint16_t)frame->data[4]) |
-                          ((uint16_t)frame->data[5] << 8));
-    int16_t z = (int16_t)(((uint16_t)frame->data[6]) |
-                          ((uint16_t)frame->data[7] << 8));
-
-    // float param[6] = {};
-    // param[0] = ((int8_t)frame->data[2]) * CAN_TF_TRANS_RESOLUTION;
-    // param[1] = ((int8_t)frame->data[3]) * CAN_TF_TRANS_RESOLUTION;
-    // param[2] = ((int8_t)frame->data[4]) * CAN_TF_TRANS_RESOLUTION;
-    // param[3] = ((int8_t)frame->data[5]) * CAN_TF_ROT_RESOLUTION;
-    // param[4] = ((int8_t)frame->data[6]) * CAN_TF_ROT_RESOLUTION;
-    // param[5] = ((int8_t)frame->data[7]) * CAN_TF_ROT_RESOLUTION;
-    // param2Transform(param, &finger_ptr_list[finger_ID]->finger.sensors.tf_SensC);
-
-    finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.p[0] = (float)x * CAN_TF_TRANS_RESOLUTION;
-    finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.p[1] = (float)y * CAN_TF_TRANS_RESOLUTION;
-    finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.p[2] = (float)z * CAN_TF_TRANS_RESOLUTION;
-  }
-  else
-    return;
-}
-
-void CAN_Parsing_FgrContInfoRot(CAN_Frame *frame)
-{
-  int finger_ID = frame->data[0];
-
-  if (finger_ID >= 0 && finger_ID < FINGER_NUM)
-  {
-    // wrench basis part
-    int f_num = 0;
-    for (int i = 5; i >= 0; i--)
-    {
-      bool val = (frame->data[1] >> i) & 1;
-      finger_ptr_list[finger_ID]->finger.sensors.wrench_basis[5 - i] = val;
-      if (val)
-        f_num++;
-    }
-    finger_ptr_list[finger_ID]->finger.sensors.contact_f_num = f_num;
-
-    int f_num_force = 0, f_num_torque = 0;
-    for (int i = 0; i < 3; i++)
-    {
-      if (finger_ptr_list[finger_ID]->finger.sensors.wrench_basis[i])
-        f_num_force++;
-    }
-    for (int i = 3; i < 6; i++)
-    {
-      if (finger_ptr_list[finger_ID]->finger.sensors.wrench_basis[i])
-        f_num_torque++;
-    }
-    finger_ptr_list[finger_ID]->controller.contact_f_num_force = f_num_force;
-    finger_ptr_list[finger_ID]->controller.contact_f_num_torque = f_num_torque;
-
-    // tf_SensC part
-    // int8_t x = frame->data[2];
-    // int8_t y = frame->data[3];
-    // int8_t z = frame->data[4];
-    // int8_t roll = frame->data[5];
-    // int8_t pitch = frame->data[6];
-    // int8_t yaw = frame->data[7];
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[0] = x * CAN_TF_TRANS_RESOLUTION;                         // x
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[1] = y * CAN_TF_TRANS_RESOLUTION;   // y
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[2] = z * CAN_TF_TRANS_RESOLUTION;   // z
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[3] = roll * CAN_TF_ROT_RESOLUTION;  // roll
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[4] = pitch * CAN_TF_ROT_RESOLUTION; // pitch
-    // finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.param[5] = yaw * CAN_TF_ROT_RESOLUTION;   // yaw
-
-    int16_t roll = (int16_t)(((uint16_t)frame->data[2]) |
-                             ((uint16_t)frame->data[3] << 8));
-    int16_t pitch = (int16_t)(((uint16_t)frame->data[4]) |
-                              ((uint16_t)frame->data[5] << 8));
-    int16_t yaw = (int16_t)(((uint16_t)frame->data[6]) |
-                            ((uint16_t)frame->data[7] << 8));
-
-    float param[6] = {};
-    param[0] = finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.p[0];
-    param[1] = finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.p[1];
-    param[2] = finger_ptr_list[finger_ID]->finger.sensors.tf_SensC.p[2];
-    param[3] = (float)roll * CAN_TF_ROT_RESOLUTION;
-    param[4] = (float)pitch * CAN_TF_ROT_RESOLUTION;
-    param[5] = (float)yaw * CAN_TF_ROT_RESOLUTION;
-    param2Transform(param, &finger_ptr_list[finger_ID]->finger.sensors.tf_SensC);
-  }
-  else
-    return;
-}
-
-void CAN_Parsing_FgrForceCmd(CAN_Frame *frame)
-{
-  int finger_ID = frame->data[0];
-  if (finger_ID >= 0 && finger_ID < FINGER_NUM)
-  {
-
-    int16_t fx = (int16_t)((uint16_t)(frame->data[1]) |
-                           ((uint16_t)frame->data[2] << 8));
-    int16_t fy = (int16_t)((uint16_t)(frame->data[3]) |
-                           ((uint16_t)frame->data[4] << 8));
-    int16_t fz = (int16_t)((uint16_t)(frame->data[5]) |
-                           ((uint16_t)frame->data[6] << 8));
-
-    finger_ptr_list[finger_ID]->controller.f_cmd_buffer[0] = (float)fx * CAN_FORCE_RESOLUTION; // in N
-    finger_ptr_list[finger_ID]->controller.f_cmd_buffer[1] = (float)fy * CAN_FORCE_RESOLUTION; // in N
-    finger_ptr_list[finger_ID]->controller.f_cmd_buffer[2] = (float)fz * CAN_FORCE_RESOLUTION; // in N
-  }
-  else
-    return;
-}
-
-void CAN_Parsing_FgrTorqueCmd(CAN_Frame *frame)
-{
-  int finger_ID = frame->data[0];
-  if (finger_ID >= 0 && finger_ID < FINGER_NUM)
-  {
-
-    int16_t Taux = (int16_t)((uint16_t)(frame->data[1]) |
-                             ((uint16_t)frame->data[2] << 8));
-    int16_t Tauy = (int16_t)((uint16_t)(frame->data[3]) |
-                             ((uint16_t)frame->data[4] << 8));
-    int16_t Tauz = (int16_t)((uint16_t)(frame->data[5]) |
-                             ((uint16_t)frame->data[6] << 8));
-
-    finger_ptr_list[finger_ID]->controller.f_cmd_buffer[3] = (float)Taux * CAN_TORQUE_RESOLUTION; // in N-mm
-    finger_ptr_list[finger_ID]->controller.f_cmd_buffer[4] = (float)Tauy * CAN_TORQUE_RESOLUTION; // in N-mm
-    finger_ptr_list[finger_ID]->controller.f_cmd_buffer[5] = (float)Tauz * CAN_TORQUE_RESOLUTION; // in N-mm
-  }
-  else
-    return;
-}
-
-void CAN_Parsing_FgrWrenchCmdTrig(CAN_Frame *frame)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if ((frame->data[0] & (1 << i)) != 0)
-    {
-      int f_idx = 0;
-      for (int j = 0; j < 6; j++)
-      {
-        if (finger_ptr_list[i]->finger.sensors.wrench_basis[j] == 1)
-        {
-          finger_ptr_list[i]->controller.f_cmd_org[f_idx] = finger_ptr_list[i]->controller.f_cmd_buffer[j];
-          f_idx++;
-        }
-      }
-    }
-  }
-}
-
-void CAN_Parsing_GravInPalm(CAN_Frame *frame)
-{
-
-  int16_t gx = (int16_t)((uint16_t)(frame->data[0]) |
-                         ((uint16_t)frame->data[1] << 8));
-  int16_t gy = (int16_t)((uint16_t)(frame->data[2]) |
-                         ((uint16_t)frame->data[3] << 8));
-  int16_t gz = (int16_t)((uint16_t)(frame->data[4]) |
-                         ((uint16_t)frame->data[5] << 8));
-
-  g_palm[0] = (float)gx * CAN_GRAV_RESOLUTION;
-  g_palm[1] = (float)gy * CAN_GRAV_RESOLUTION;
-  g_palm[2] = (float)gz * CAN_GRAV_RESOLUTION;
-}
-
-void CAN_Parsing_SettingStalled(CAN_Frame *frame)
-{
-  float t = ((uint8_t)frame->data[1]) * CAN_TIME_RESOLUTION;
-  float err_q = ((int8_t)frame->data[2]) * CAN_POS_RESOLUTION * 5.0f;
-  float vel = ((int8_t)frame->data[3]) * CAN_VEL_RESOLUTION;
-  float tau_m = ((int8_t)frame->data[4]) * CAN_TAUM_RESOLUTION;
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if ((frame->data[0] & (1 << i)) != 0)
-    {
-      finger_ptr_list[i]->controller.stalled_thrld_time = t;
-      finger_ptr_list[i]->controller.stalled_thrld_err_q = err_q;
-      finger_ptr_list[i]->controller.stalled_thrld_q_dot = vel;
-      finger_ptr_list[i]->controller.stalled_thrld_tau_m = tau_m;
-    }
-  }
-}
-
-void CAN_Parsing_SettingFgrStateResp(CAN_Frame *frame)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if ((frame->data[0] & (1 << i)) != 0)
-    {
-      finger_ptr_list[i]->finger_SR.resp_switch = true;
-      finger_ptr_list[i]->finger_SR.counter = 0;
-      finger_ptr_list[i]->finger_SR.freq = frame->data[1] * CAN_RESP_FREQ_RESOLUTION;
-    }
-    else
-    {
-      finger_ptr_list[i]->finger_SR.resp_switch = false;
-    }
-  }
-}
-
-void CAN_Parsing_SettingJntStateResp(CAN_Frame *frame)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if ((frame->data[0] & (1 << i)) != 0)
-    {
-      finger_ptr_list[i]->joint_SR.resp_switch = true;
-      finger_ptr_list[i]->joint_SR.counter = 0;
-      finger_ptr_list[i]->joint_SR.freq = frame->data[1] * CAN_RESP_FREQ_RESOLUTION;
-    }
-    else
-    {
-      finger_ptr_list[i]->joint_SR.resp_switch = false;
-    }
-  }
-}
-
-void CAN_Parsing_SettingTfPSensResp(CAN_Frame *frame)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if ((frame->data[0] & (1 << i)) != 0)
-    {
-      finger_ptr_list[i]->tf_PSens_SR.resp_switch = true;
-      finger_ptr_list[i]->tf_PSens_SR.counter = 0;
-      finger_ptr_list[i]->tf_PSens_SR.freq = frame->data[1] * CAN_RESP_FREQ_RESOLUTION;
-    }
-    else
-    {
-      finger_ptr_list[i]->tf_PSens_SR.resp_switch = false;
-    }
-  }
-}
-
-void CAN_Parsing_ClearWarning(CAN_Frame *frame)
-{
-
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if ((frame->data[0] & (1 << i)) != 0)
-    {
-      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-      {
-        finger_ptr_list[i]->controller.warning_code[j] = 0;
-        finger_ptr_list[i]->controller.traj_intp[j].traj_progress = 0.0f;
-      }
-    }
-  }
-}
-
-void CAN_AddRespMsg_FgrState(void)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if (finger_ptr_list[i]->finger_SR.resp_switch &&
-        STATE_COUNTER_PERIOD * finger_ptr_list[i]->finger_SR.counter >= 1000.0f / finger_ptr_list[i]->finger_SR.freq)
-    {
-      uint8_t data[8] = {};
-      data[0] = i;
-      data[1] = finger_ptr_list[i]->controller.control_mode;
-      data[2] = 1;
-
-      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-      {
-        if (finger_ptr_list[i]->controller.traj_intp[j].traj_progress < 0.9999f)
-        {
-          data[2] = 0;
-          break;
-        }
-      }
-
-      int temp;
-      float max_stall = finger_ptr_list[i]->controller.stalled_level[0];
-      for (int j = 1; j < finger_ptr_list[i]->finger.joint_num; j++)
-      {
-        max_stall = fmax(finger_ptr_list[i]->controller.stalled_level[j],
-                         finger_ptr_list[i]->controller.stalled_level[j - 1]);
-      }
-      temp = (int)roundf(max_stall / CAN_UNIT_BYTE_RESOLUTION);
-      data[3] = (uint8_t)(int8_t)(temp > 127 ? 127 : (temp < -128 ? -128 : temp));
-
-      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-      {
-        if (finger_ptr_list[i]->controller.warning_code[j])
-          data[4] |= (1 << j);
-      }
-      addCANMsgToQueue(CANID_FINGER_STATE_RESP, 8, data);
-      finger_ptr_list[i]->finger_SR.counter = 0;
-    }
-  }
-}
-
-void CAN_AddRespMsg_JntState(void)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if (finger_ptr_list[i]->joint_SR.resp_switch &&
-        STATE_COUNTER_PERIOD * finger_ptr_list[i]->joint_SR.counter >= 1000.0f / finger_ptr_list[i]->joint_SR.freq)
-    {
-      for (int j = 0; j < finger_ptr_list[i]->finger.joint_num; j++)
-      {
-        int temp;
-        uint8_t data[8] = {};
-        data[0] = i;
-        data[1] = j;
-
-        temp = (int)roundf(finger_ptr_list[i]->controller.traj_intp[j].traj_progress / CAN_UNIT_BYTE_RESOLUTION);
-        data[2] = (uint8_t)(int8_t)(temp > 127 ? 127 : (temp < -128 ? -128 : temp));
-
-        int16_t pos = roundf(finger_ptr_list[i]->finger.cur_q[j] / CAN_POS_RESOLUTION);
-        data[3] = pos & 0xff;
-        data[4] = (pos >> 8) & 0xff;
-
-        temp = (int)roundf(finger_ptr_list[i]->controller.stalled_level[j] / CAN_UNIT_BYTE_RESOLUTION);
-        data[5] = (uint8_t)(int8_t)(temp > 127 ? 127 : (temp < -128 ? -128 : temp));
-
-        data[6] = finger_ptr_list[i]->controller.warning_code[j] & 0xff;
-        data[7] = (finger_ptr_list[i]->controller.warning_code[j] >> 8) & 0xff;
-        addCANMsgToQueue(CANID_JOINT_STATE_RESP, 8, data);
-      }
-      finger_ptr_list[i]->joint_SR.counter = 0;
-    }
-  }
-}
-
-void CAN_AddRespMsg_TfPSensState(void)
-{
-  for (int i = 0; i < FINGER_NUM; i++)
-  {
-    if (finger_ptr_list[i]->tf_PSens_SR.resp_switch &&
-        STATE_COUNTER_PERIOD * finger_ptr_list[i]->tf_PSens_SR.counter >= 1000.0f / finger_ptr_list[i]->tf_PSens_SR.freq)
-    {
-      float param[6] = {};
-      transform2Param(&finger_ptr_list[i]->finger.tf_PSens, param);
-      // memcpy(&finger_ptr_list[i]->param, param, sizeof(param));
-
-      uint8_t data_tran[8] = {};
-      uint8_t data_rot[8] = {};
-      data_tran[0] = i;
-      data_rot[0] = i;
-
-      for (int j = 0; j < 3; j++)
-      {
-        int16_t temp = (int)roundf(param[j] / CAN_TF_TRANS_RESOLUTION);
-        data_tran[2 * j + 1] = (uint8_t)temp & 0x00ff;
-        data_tran[2 * j + 2] = (uint8_t)(temp >> 8) & 0x00ff;
-      }
-
-      for (int j = 0; j < 3; j++)
-      {
-        int16_t temp = (int)roundf(param[j + 3] / CAN_TF_ROT_RESOLUTION);
-        data_rot[2 * j + 1] = (uint8_t)temp & 0x00ff;
-        data_rot[2 * j + 2] = (uint8_t)(temp >> 8) & 0x00ff;
-      }
-      addCANMsgToQueue(CANID_TF_PSENS_TRAN_RESP, 8, data_tran);
-      addCANMsgToQueue(CANID_TF_PSENS_ROT_RESP, 8, data_rot);
-      finger_ptr_list[i]->tf_PSens_SR.counter = 0;
-    }
-  }
-}
-
-// void CAN_Parsing_ErrorCheck(CAN_Frame *frame)
-// {
-//   CAN_Frame response_frame = {};
-//   response_frame.id = CANID_RESP_ERROR_CHECK; // Set the response ID
-//   response_frame.dlc = 8;                     // Set the data length
-//   response_frame.data[0] = error_code;        // Set a specific byte to indicate successful connection
-//   if (!CAN_Queue_Push(&can_tx_queue, &response_frame))
-//   {
-//     error_code |= ERR_CAN_TX_QUEUE_FULL;
-//     Error_Handler();
-//   }
-// }
-
-void addCANMsgToQueue(const uint32_t id, const uint8_t dlc, const uint8_t *data)
-{
-  CAN_Frame response_frame = {};
-  response_frame.id = id;
-  response_frame.dlc = dlc;
-  memcpy(response_frame.data, data, dlc);
-  if (!CAN_Queue_Push(&can_tx_queue, &response_frame))
-  {
-    Hand_Fail(&hand, HAND_CAN_TX, DXL_OK);
-  }
-}
-
-// CAN1 receive interrupt
-// ---------------------------------------------------------- //
-void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
-{
-
-  if (hcan != &hcan1)
-    return;
-  CAN_RxHeaderTypeDef rxHeader;
-  CAN_Frame frame;
-  // At most one hardware FIFO per IRQ. Never issue servo traffic in an ISR.
-  for (unsigned n = 0; n < 3u && HAL_CAN_GetRxFifoFillLevel(hcan, CAN_RX_FIFO0); ++n)
-  {
-    if (HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxHeader, rxData) != HAL_OK)
-    {
-      hand.irqFault = HAND_CAN_RX;
-      break;
-    }
-    frame.id = (rxHeader.IDE == CAN_ID_STD) ? rxHeader.StdId : rxHeader.ExtId;
-    frame.dlc = rxHeader.DLC;
-    memcpy(frame.data, rxData, 8);
-    if (!CAN_Queue_Push(&can_rx_queue, &frame))
-    {
-      hand.irqFault = HAND_CAN_RX;
-      break;
-    }
-  }
-  if (hand.irqFault == HAND_CAN_RX)
-    (void)HAL_CAN_DeactivateNotification(hcan, CAN_IT_RX_FIFO0_MSG_PENDING);
-}
-
-// CAN setting function
-// ---------------------------------------------------------- //
-void CAN_TxheaderSetup(CAN_TxHeaderTypeDef *Txheader,
-                       uint32_t StdId, uint32_t ExtId,
-                       uint32_t IDE, uint32_t RTR, uint32_t DLC,
-                       FunctionalState TransmitGlobalTime)
-{
-  Txheader->StdId = StdId;
-  Txheader->ExtId = ExtId;
-  Txheader->IDE = IDE;
-  Txheader->RTR = RTR;
-  Txheader->DLC = DLC;
-  Txheader->TransmitGlobalTime = TransmitGlobalTime;
-}
-
-void CAN1_FilterInit(uint32_t FilterBank, uint32_t FilterMode, uint32_t FilterScale,
-                     uint32_t FilterIdHigh, uint32_t FilterIdLow, uint32_t MaskIdHigh, uint32_t MaskIdLow,
-                     uint32_t FilterFIFOAssignment, uint32_t FilterActivation)
-{
-  CAN_FilterTypeDef sFilterConfig;
-
-  sFilterConfig.FilterBank = FilterBank;
-
-  sFilterConfig.FilterMode = FilterMode;
-  sFilterConfig.FilterScale = FilterScale;
-  sFilterConfig.FilterIdHigh = FilterIdHigh;
-  sFilterConfig.FilterIdLow = FilterIdLow;
-  sFilterConfig.FilterMaskIdHigh = MaskIdHigh;
-  sFilterConfig.FilterMaskIdLow = MaskIdLow;
-  sFilterConfig.FilterFIFOAssignment = FilterFIFOAssignment;
-  sFilterConfig.FilterActivation = FilterActivation;
-  // sFilterConfig.SlaveStartFilterBank = 0; // only used for dual CAN
-  if (HAL_CAN_ConfigFilter(&hcan1, &sFilterConfig) != HAL_OK)
-  {
-    Hand_Fail(&hand, HAND_CAN_START, DXL_OK);
-    Hand_Halt();
-  }
-}
-
-// External button interrupt
-// ---------------------------------------------------------- //
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
-{
-  if (GPIO_Pin == GPIO_PIN_0)
-  {
+  if (pin == GPIO_PIN_0)
     exc_btn_isPressed = true;
-  }
-  else
-  {
-    __NOP();
-  }
 }
 
-// Control flag update by timer interrupt
-// ---------------------------------------------------------- //
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can)
 {
-  if (htim == &htim6)
+  if (can != &hcan1)
+    return;
+
+  /* At most one full hardware FIFO per interrupt. */
+  for (unsigned n = 0; n < 3u && HAL_CAN_GetRxFifoFillLevel(can, CAN_RX_FIFO0); ++n)
   {
-    Hand_Tick(&hand, Hand_NowUs());
-  }
-  else if (htim == &htim7)
-  {
-    for (int i = 0; i < FINGER_NUM; i++)
-    {
-      if (finger_ptr_list[i]->finger_SR.resp_switch)
-        finger_ptr_list[i]->finger_SR.counter++;
-      if (finger_ptr_list[i]->joint_SR.resp_switch)
-        finger_ptr_list[i]->joint_SR.counter++;
-      if (finger_ptr_list[i]->tf_PSens_SR.resp_switch)
-        finger_ptr_list[i]->tf_PSens_SR.counter++;
+    /* Releasing FIFO0 in HAL can clear the write-one-to-clear overrun flag. */
+    if (Board_CanRxOverrun()) {
+      App_OnCanRxFault();
+      (void)HAL_CAN_DeactivateNotification(can, CAN_IT_RX_FIFO0_MSG_PENDING);
+      break;
     }
+    CAN_RxHeaderTypeDef header;
+    CAN_Frame frame;
+    if (HAL_CAN_GetRxMessage(can, CAN_RX_FIFO0, &header, frame.data) == HAL_OK)
+    {
+      if (header.IDE != CAN_ID_STD || header.RTR != CAN_RTR_DATA)
+        continue;
+      frame.id = header.StdId;
+      frame.dlc = header.DLC;
+      if (App_OnCanRx(&frame))
+        continue;
+    }
+    App_OnCanRxFault();
+    (void)HAL_CAN_DeactivateNotification(can, CAN_IT_RX_FIFO0_MSG_PENDING);
+    break;
   }
 }
 
-// Servo communication
-// ---------------------------------------------------------- //
+/* Forward UART events immediately so direction switching stays in the IRQ. */
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 {
-  if (huart == &huart6)
+  if (servoBound && huart == &huart6)
     DXL_OnTxComplete(&dxl);
 }
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
-  if (huart == &huart6)
+  if (servoBound && huart == &huart6)
     DXL_OnUartError(&dxl, huart->ErrorCode);
 }
 
 void HAL_UART_AbortReceiveCpltCallback(UART_HandleTypeDef *huart)
 {
-  if (huart == &huart6)
+  if (servoBound && huart == &huart6)
     DXL_OnRxStopped(&dxl);
 }
 /* USER CODE END 4 */
