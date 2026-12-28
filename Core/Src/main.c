@@ -174,7 +174,8 @@ DXL_Bus *Board_Init(DXL_BusConfig *config)
   servoBound = true;
   if (HAL_TIM_Base_Start(&htim2) != HAL_OK)
     Error_Handler();
-  *config = (DXL_BusConfig){&huart6, GPIOD, GPIO_PIN_15, Board_NowUs};
+  /* Hand fault handling owns the quiet interval and recovery deadline. */
+  *config = (DXL_BusConfig){&huart6, GPIOD, GPIO_PIN_15, Board_NowUs, DXL_RECOVERY_MANUAL};
   return &dxl;
 }
 

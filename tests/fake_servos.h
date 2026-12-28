@@ -149,7 +149,7 @@ static inline DXL_BusConfig servo_config(void)
     f.bus = (DXL_Bus){0};
     f.step = 8;
     f.respond = respond;
-    return (DXL_BusConfig){&f.uart, &f.gpio, 1, fake_now};
+    return (DXL_BusConfig){&f.uart, &f.gpio, 1, fake_now, DXL_RECOVERY_MANUAL};
 }
 
 #endif

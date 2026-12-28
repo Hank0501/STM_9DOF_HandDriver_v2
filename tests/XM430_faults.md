@@ -1,6 +1,6 @@
 # XM430 容錯與停機驗收
 
-**目前未覆寫的建置已開放三種模式的 CRC 容錯。** [hand_policy.h](../My_Hand/hand_policy.h) 的 500 mA 與連續 2 次尚未經本機構實測。首次上板請明確設定 `HAND_COMM_MODE_MASK=0`，讓第一次回授失敗就停機。`DXL_ReadMode` 的列舉值已變更，請將韌體及 XM430_STM_Library（配對版本 `fac092b`）一起 Rebuild。上位機需更新 ID 100、101、102 和 15。
+**目前未覆寫的建置已開放三種模式的 CRC 容錯。** [hand_policy.h](../My_Hand/hand_policy.h) 的 500 mA 與連續 2 次尚未經本機構實測。首次上板請明確設定 `HAND_COMM_MODE_MASK=0`，讓第一次回授失敗就停機。機器手指定 `DXL_RECOVERY_MANUAL`，保留既有的線路靜默檢查與復原時限。請將韌體及 XM430_STM_Library（配對版本 `1b5736a`）一起 Rebuild。上位機需更新 ID 100、101、102 和 15。
 
 ## 1. 上板前
 

@@ -2,7 +2,7 @@
 
 ## 離線回放
 
-本版的 [XM430 容錯、CAN 解碼與上板驗收](XM430_faults.md) 列出預設值、測試模式和調整順序。配對的 XM430_STM_Library 為 `fac092b`，需支援新版 `DXL_ReadMode` 和 `DXL_Diag.rxStopResult`。讀取模式的列舉值已變更，請一起重建韌體與馬達庫的全部 C 檔。
+本版的 [XM430 容錯、CAN 解碼與上板驗收](XM430_faults.md) 列出預設值、測試模式和調整順序。配對的 XM430_STM_Library 為 `1b5736a`。`Board_Init` 與模擬測試都指定 `DXL_RECOVERY_MANUAL`，由機器手控制程式判斷何時復原。`DXL_BusConfig` 與 `DXL_Bus` 已變更，請一起重建韌體與馬達庫的全部 C 檔。
 
 [專案架構與修改指南](../README.md) 說明模組分工、CAN 格式及控制公式。此處記錄可重跑的離線測試和板上驗證方式。
 
@@ -25,7 +25,7 @@ python -B ../../Lib/XM430_STM_Library/tests/run_arm.py
 | [run_phase5.py](run_phase5.py) 的 [test_control.c](test_control.c) | 使用實際排程、回饋及 DXL 通訊，替代計算函式注入 CRC、逾時、Alert、UART、漏拍、無效電流與 CAN 錯誤。涵蓋 Standard、Fast、混合韌體、未知型號、部分失聯、首次故障、摘要與停扭矩確認。另測 `Finger_UpdateJoint` 的首次回授、一般差分、低通濾波與 ESO 初值 |
 | [test_app.c](test_app.c) | 實作 [app_port.h](../My_App/app_port.h) 的板級服務，透過 App 事件與九顆模擬馬達執行實際 App，檢查開機順序、`app_can` 與 `hand_control` 的指標綁定、`finger_report` 計數、控制優先、每次 RX 4 筆與 TX 3 筆上限、傳送中插入 TIM6、TIM7 訂閱、按鍵紀錄、CAN TX 失敗到停機的順序 |
 | [test_recovery.c](test_recovery.c) 與 `test_app.c` 額外組態 | 實際 DXL 交易加故障注入。驗證 CRC、Timeout、連續次數、滑動窗口、計時回捲、晚到資料、DMA 停收失敗、恢復速度、零電流與備援、開機失敗、故障 Ping。各組態的驗收條件見下表 |
-| 庫的 run_arm.py | 執行原庫提供的 protocol、port、objects、bus、feedback、xm430、capacity 七組測試 |
+| 庫的 run_arm.py | 執行原庫提供的 protocol、port、objects、bus、feedback、xm430、recovery、capacity 八組測試 |
 
 ### 容錯測試組態
 

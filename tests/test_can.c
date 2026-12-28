@@ -176,6 +176,7 @@ int main(void)
     DXL_BusConfig cfg;
     servo = Board_Init(&cfg);
     CHECK(servo && timerStage == 1 && cfg.nowUs() == 123);
+    CHECK(cfg.recoveryMode == DXL_RECOVERY_MANUAL);
     huart6.gState = huart6.RxState = HAL_UART_STATE_READY;
     uartRegs.SR = USART_SR_TC;
     CHECK(Board_SampleBusQuiet());
