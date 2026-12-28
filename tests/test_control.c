@@ -86,7 +86,7 @@ int main(void)
     CHECK(setup());
     mode[3] = 3;
     delay[5] = 250;
-    CHECK(Hand_Prepare(&hand, true) && settingWrites == 2 && hand.readMode == DXL_STANDARD);
+    CHECK(Hand_Prepare(&hand, true) && settingWrites == 2 && hand.readMode == DXL_SYNC_READ);
     CHECK(Hand_Enable(&hand) && hand.torqueOnMask == 0x1ff);
     CHECK(Hand_FirstFrame(&hand) && !f.orderingFault);
     readDone = false;
@@ -159,7 +159,7 @@ int main(void)
 
     CHECK(setup());
     oldFirmware = 0;
-    CHECK(Hand_Prepare(&hand, true) && hand.readMode == DXL_FAST);
+    CHECK(Hand_Prepare(&hand, true) && hand.readMode == DXL_FAST_SYNC_READ);
     CHECK(Hand_Enable(&hand) && Hand_FirstFrame(&hand) && cycle(1));
     CHECK(!standardReads && fastReads == 4 && hand.readDiag.rxBytes == 134);
     CHECK(hand.frame.axis[0].position_deg == 180.0f && hand.frame.axis[8].id == 9);

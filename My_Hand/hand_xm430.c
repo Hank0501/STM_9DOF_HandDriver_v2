@@ -132,7 +132,7 @@ bool Hand_Prepare(HandControlState *h, bool tryFast)
     }
     /* Test this group's actual payload before any EEPROM changes. */
     h->startupId = 0;
-    h->readMode = tryFast ? DXL_FAST : DXL_STANDARD;
+    h->readMode = tryFast ? DXL_FAST_SYNC_READ : DXL_SYNC_READ;
     DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->frame, end);
     if (rc != DXL_OK)
         return failed(h, HAND_INIT, rc);

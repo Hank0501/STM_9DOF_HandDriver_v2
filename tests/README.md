@@ -2,7 +2,7 @@
 
 ## 離線回放
 
-本版的 [XM430 容錯、CAN 解碼與上板驗收](XM430_faults.md) 列出預設值、測試模式和調整順序。配對的 XM430_STM_Library 為 `dc77c6e`，需有 `DXL_Diag.rxStopResult`，請重建全部 C 檔。
+本版的 [XM430 容錯、CAN 解碼與上板驗收](XM430_faults.md) 列出預設值、測試模式和調整順序。配對的 XM430_STM_Library 為 `fac092b`，需支援新版 `DXL_ReadMode` 和 `DXL_Diag.rxStopResult`。讀取模式的列舉值已變更，請一起重建韌體與馬達庫的全部 C 檔。
 
 [專案架構與修改指南](../README.md) 說明模組分工、CAN 格式及控制公式。此處記錄可重跑的離線測試和板上驗證方式。
 
@@ -144,7 +144,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 
 | 欄位 | 判讀方式 |
 | --- | --- |
-| `hand_control.readMode` | 本次啟動選定的 `DXL_STANDARD` 或 `DXL_FAST` |
+| `hand_control.readMode` | 本次啟動選定的 `DXL_SYNC_READ` 或 `DXL_FAST_SYNC_READ` |
 | `hand_control.group.members[i]->info` | 實際 ID、型號與韌體，需確認 `myServoList[i].identified` |
 | `hand_control.frame.axis[i]` | 同一筆回饋的原始值與 `current_mA`、`velocity_rpm`、`position_deg` |
 | `goal_current_list[i]` | 控制器計算的目標電流，實際發送結果另見 `hand_control.writeDiag` |

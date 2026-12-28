@@ -155,7 +155,7 @@ bool Hand_OnReadError(HandControlState *h, DXL_Result rc, uint32_t now)
         return false;
     }
     if ((rc != DXL_ERR_CRC && !(HAND_COMM_ALLOW_TIMEOUT && rc == DXL_ERR_RX_TIMEOUT)) ||
-        (rc == DXL_ERR_CRC && h->readMode == DXL_FAST &&
+        (rc == DXL_ERR_CRC && h->readMode == DXL_FAST_SYNC_READ &&
          h->readDiag.rxBytes != h->readDiag.minRxBytes) ||
         (rc == DXL_ERR_CRC && DXL_DeadlineReached(now, h->scheduledUs + HAND_READ_US)) ||
         !h->controlReady || !c->previousAllowed || !Hand_ModesAllowed(h) ||
