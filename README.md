@@ -24,7 +24,7 @@ STM32F407 透過 CAN 接收手指命令，透過 USART6 操作九顆 XM430。馬
 | 九軸回授分派、角度零點扣除、角速度差分 | [Hand_ApplyFeedback](My_Hand/hand_feedback.c) 依軸表分派，[Finger_UpdateJoint](My_Finger/finger_runtime.c) 更新關節 | `cur_vel_list` 保存馬達 rpm，控制用的 `cur_q_dot` 為差分濾波後的 rad/s |
 | XM430 工作模式、設定驗證、Torque Enable、輸出暫存器 | [hand_xm430.c](My_Hand/hand_xm430.c) | 模式改變時同步檢查命令單位、初始化、限制值與停機讀回 |
 | 控制步驟、運算順序、週期或期限 | [hand_control.c](My_Hand/hand_control.c)、[hand_control.h](My_Hand/hand_control.h) | 同步 TIM6、控制器取樣時間、速度差分及實測最壞耗時 |
-| 錯誤來源、摘要碼、停機條件 | [hand_fault.h](My_Hand/hand_fault.h)、[hand_fault.c](My_Hand/hand_fault.c) | 來源模組回傳值、[容錯參數](My_Hand/hand_policy.h)、[上板驗收](tests/XM430_faults.md)、`Hand_Halt` 及 [故障測試](tests/test_control.c) |
+| 錯誤來源、摘要碼、停機條件 | [hand_fault.h](My_Hand/hand_fault.h)、[hand_fault.c](My_Hand/hand_fault.c) | 來源模組回傳值、[容錯參數](My_Hand/hand_policy.h)、[上板驗收](tests/XM430_faults.md)、[halt_on_fault](My_App/app.c) 及 [故障測試](tests/test_control.c) |
 | 板子接線、計時器、UART/DMA、HAL callback | [main.c](Core/Src/main.c)、[CubeMX 專案](Hand_driver_v2.ioc) | [Core/Src](Core/Src) 的周邊初始化與 IRQHandler |
 
 ## 程式入口與資料流
@@ -179,7 +179,7 @@ main.c
 各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷把接收錯誤寫入 `irqFault` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
 
 1. [Hand_Fail](My_Hand/hand_fault.c) 只保存第一次故障的 `hand_control.fault`、`hand_control.result`、`hand_control.faultDiag`。後續讀寫會更新匯流排診斷，請優先查看首次快照。
-2. [Hand_Halt](My_App/app.c) 停止 TIM6、TIM7 與一般 CAN 通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
+2. App 層的私有函式 [halt_on_fault](My_App/app.c) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
 3. 運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `torqueOffMask`。通訊失效可能使兩者都無法完成。
 4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_COMM_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。`hand_error_code` 保留舊版 Watch 摘要，CAN 使用 `hand_control.status`。
 

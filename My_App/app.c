@@ -25,7 +25,7 @@ float goal_current_list[HAND_AXIS_COUNT];
 uint16_t hand_error_code;
 volatile int time_pass;
 
-static void Hand_Halt(void);
+static void halt_on_fault(void);
 static bool canStarted, eventPending, buttonSeen, txWaiting;
 static uint32_t txWaitStart;
 
@@ -56,7 +56,7 @@ void App_Init(void)
   hand_control.bus = Board_Init(&busConfig);
   if (!Hand_Attach(&hand_control, &busConfig, myServoList) ||
       !Hand_Prepare(&hand_control, HAND_TRY_FAST_SYNC_READ)) {
-    Hand_Halt();
+    halt_on_fault();
     return;
   }
 
@@ -68,20 +68,20 @@ void App_Init(void)
   CAN_Queue_Init(&can_tx_queue);
   if (!Board_ConfigureCAN()) {
     Hand_Fail(&hand_control, HAND_CAN_START, DXL_OK);
-    Hand_Halt();
+    halt_on_fault();
     return;
   }
   Board_DelayMs(500);
 
   if (!Hand_Enable(&hand_control)) {
-    Hand_Halt();
+    halt_on_fault();
     return;
   }
   Board_DelayMs(100);
 
   // Reseed position, observer and velocity history after the startup delays.
   if (!Hand_FirstFrame(&hand_control)) {
-    Hand_Halt();
+    halt_on_fault();
     return;
   }
   Hand_ApplyFeedback(hand_control.model, &hand_control.frame, true);
@@ -90,12 +90,12 @@ void App_Init(void)
   if (!canStarted)
   {
     Hand_Fail(&hand_control, HAND_CAN_START, DXL_OK);
-    Hand_Halt();
+    halt_on_fault();
     return;
   }
   if (!Board_StartTimers(HAND_PERIOD_US)) {
     Hand_Fail(&hand_control, HAND_TIMER, DXL_OK);
-    Hand_Halt();
+    halt_on_fault();
     return;
   }
   hand_control.status.state = HAND_RUNNING;
@@ -137,7 +137,7 @@ void App_Poll(void)
   if (Board_CanRxOverrun())
     Hand_Fail(&hand_control, HAND_CAN_RX, DXL_OK);
   if (Hand_CheckFault(&hand_control)) {
-    Hand_Halt();
+    halt_on_fault();
     return;
   }
 
@@ -152,7 +152,7 @@ void App_Poll(void)
   {
     HandStepResult step = Hand_Step(&hand_control, goal_current_list, Hand_Compute);
     if (step == HAND_STEP_FATAL)
-      Hand_Halt();
+      halt_on_fault();
     else if (step == HAND_STEP_OK)
       time_pass = (int)(hand_control.elapsedUs / 100u);
     return;
@@ -161,7 +161,7 @@ void App_Poll(void)
     /* Hold commands in the RX queue until fresh feedback is available. */
     Hand_ObserveRecovery(&hand_control);
     if (Hand_CheckFault(&hand_control))
-      Hand_Halt();
+      halt_on_fault();
     return;
   }
 
@@ -201,12 +201,12 @@ void App_Poll(void)
     txWaiting = true;
   }
   if (Hand_CheckFault(&hand_control))
-    Hand_Halt();
+    halt_on_fault();
 }
 
 /* Called only from the foreground. Preserve the first fault before the stop
  * transactions overwrite the bus diagnostics. Restart requires a reset. */
-static void Hand_Halt(void)
+static void halt_on_fault(void)
 {
   Board_StopIO();
   Hand_StopOnFault(&hand_control, &hand_error_code, Board_BusQuiet);
