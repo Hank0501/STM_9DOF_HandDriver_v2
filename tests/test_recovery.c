@@ -8,7 +8,7 @@
 #include "my_can_table.h"
 #include <math.h>
 
-static HandControlState hand;
+static HandControlContext hand;
 static DXL_Device devices[HAND_AXIS_COUNT];
 static float goals[HAND_AXIS_COUNT];
 static unsigned computes, samples;
@@ -28,7 +28,7 @@ static void check_current(const uint8_t *tx, uint16_t size)
     readDone = false;
 }
 
-static void compute(HandControlState *h, const HandFeedback *feedback, float *out)
+static void compute(HandControlContext *h, const HandFeedback *feedback, float *out)
 {
     ++computes;
     Hand_Compute(h, feedback, out);
@@ -37,7 +37,7 @@ static void compute(HandControlState *h, const HandFeedback *feedback, float *ou
 
 static HandStepResult cycle(void)
 {
-    f.now = hand.scheduledUs + HAND_PERIOD_US;
+    f.now = hand.timing.scheduledUs + HAND_PERIOD_US;
     Hand_Tick(&hand, f.now);
     return Hand_Step(&hand, goals, compute);
 }
@@ -45,7 +45,7 @@ static HandStepResult cycle(void)
 static bool start(bool fast)
 {
     DXL_BusConfig cfg = servo_config();
-    hand = (HandControlState){.bus = &f.bus, .model = &hand_model_08, .sampleQuiet = sample};
+    hand = (HandControlContext){.bus = &f.bus, .model = &hand_model_08, .sampleQuiet = sample};
     memset(torque, 0, sizeof torque);
     wireBusy = corrupt = noReply = badHeader = false;
     alert = corruptAxis = 0;
@@ -55,7 +55,7 @@ static bool start(bool fast)
         return false;
     Hand_ApplyFeedback(hand.model, &hand.feedback, true);
     Hand_InitControllers(hand.model);
-    hand.scheduledUs = UINT32_MAX - 4300u;
+    hand.timing.scheduledUs = UINT32_MAX - 4300u;
     return cycle() == HAND_STEP_OK && !f.orderingFault;
 }
 
@@ -97,7 +97,7 @@ int main(void)
     CHECK(writes == 1 && computes == 1 && samples && hand.comm.pending);
     CHECK(hand.comm.lastErrorDiag.result == DXL_ERR_CRC && hand.comm.lastErrorDiag.rxBytes == 134);
     CHECK(hand.comm.consecutiveErrors == 1 && hand.comm.windowErrors == 1);
-    CHECK(f.bus.recoveryRequired && !hand.fault && !hand.writeUs);
+    CHECK(f.bus.recoveryRequired && hand.fault.source == HAND_FAULT_NONE && !hand.timing.writeUs);
     /* A late byte observed in the unused period restarts the guard. */
     f.now += 400;
     wireBusy = true;
@@ -136,7 +136,7 @@ int main(void)
         CHECK(cycle() == HAND_STEP_OK);
     }
     CHECK(hand.comm.totalErrors == 5 && hand.comm.windowErrors == 5 && hand.comm.crcErrors == 5);
-    CHECK(hand.status.dxlDetail == HAND_DETAIL_DXL_CRC && hand.faultDiag.result == DXL_ERR_CRC);
+    CHECK(hand.status.dxlDetail == HAND_DETAIL_DXL_CRC && hand.fault.dxlDiag.result == DXL_ERR_CRC);
 
     CHECK(start(false));
     corruptAxis = 3;
@@ -154,7 +154,7 @@ int main(void)
     uint32_t boundary = hand.comm.lastErrorUs + HAND_COMM_WINDOW_MS * 1000u;
     CHECK(Hand_RecordFeedback(&hand, boundary - 1) && hand.comm.windowErrors == 1);
     CHECK(Hand_RecordFeedback(&hand, boundary) && hand.comm.windowErrors == 0);
-    hand.scheduledUs = hand.comm.lastOutputUs = boundary;
+    hand.timing.scheduledUs = hand.comm.lastOutputUs = boundary;
     corrupt = true;
     CHECK(cycle() == HAND_STEP_SKIPPED && hand.comm.windowErrors == 1);
     CHECK(hand.comm.totalErrors == 2);
@@ -205,27 +205,27 @@ int main(void)
     corrupt = true;
     CHECK(cycle() == HAND_STEP_SKIPPED);
     DXL_OnUartError(&f.bus, 8u);
-    CHECK(cycle() == HAND_STEP_FATAL && hand.result == DXL_ERR_UART && writes == 1);
+    CHECK(cycle() == HAND_STEP_FATAL && hand.fault.dxlResult == DXL_ERR_UART && writes == 1);
 
     CHECK(start(true));
     hand.model->fingers[1]->controller.control_mode = 99;
-    CHECK(cycle() == HAND_STEP_FATAL && writes == 1 && hand.fault == HAND_FAULT_COMPUTE);
-    CHECK(hand.faultFingerIndex == 1 && hand.fingerResult == FINGER_INVALID_MODE);
-    CHECK(hand.result == DXL_OK && hand.status.dxlDetail == HAND_DETAIL_NONE);
+    CHECK(cycle() == HAND_STEP_FATAL && writes == 1 && hand.fault.source == HAND_FAULT_COMPUTE);
+    CHECK(hand.fault.fingerIndex == 1 && hand.fault.fingerResult == FINGER_INVALID_MODE);
+    CHECK(hand.fault.dxlResult == DXL_OK && hand.status.dxlDetail == HAND_DETAIL_NONE);
     CHECK(hand.status.errorCode == HAND_ERROR_CONTROL_INVALID && hand.status.state == HAND_STATE_STOPPING);
     CAN_Frame event = AppCan_EncodeStatus(hand.status, true);
     CHECK(event.data[1] == 2 && event.data[2] == 4 && event.data[5] == 2);
     Hand_Fail(&hand, HAND_FAULT_READ, DXL_ERR_CRC);
     Hand_FailFingerControl(&hand, 0, FINGER_PROJECTION_FAILED);
-    CHECK(hand.fault == HAND_FAULT_COMPUTE && hand.result == DXL_OK);
-    CHECK(hand.faultFingerIndex == 1 && hand.fingerResult == FINGER_INVALID_MODE);
+    CHECK(hand.fault.source == HAND_FAULT_COMPUTE && hand.fault.dxlResult == DXL_OK);
+    CHECK(hand.fault.fingerIndex == 1 && hand.fault.fingerResult == FINGER_INVALID_MODE);
 
     CHECK(start(true));
     hand.model->fingers[2]->controller.control_mode = FINGER_FORCE_CTRL;
     hand.model->fingers[2]->finger.sensors.contact_f_num = 0;
-    CHECK(cycle() == HAND_STEP_FATAL && writes == 1 && hand.fault == HAND_FAULT_COMPUTE);
-    CHECK(hand.faultFingerIndex == 2 && hand.fingerResult == FINGER_PROJECTION_FAILED);
-    CHECK(hand.result == DXL_OK && hand.status.errorCode == HAND_ERROR_CONTROL_INVALID);
+    CHECK(cycle() == HAND_STEP_FATAL && writes == 1 && hand.fault.source == HAND_FAULT_COMPUTE);
+    CHECK(hand.fault.fingerIndex == 2 && hand.fault.fingerResult == FINGER_PROJECTION_FAILED);
+    CHECK(hand.fault.dxlResult == DXL_OK && hand.status.errorCode == HAND_ERROR_CONTROL_INVALID);
     return 0;
 #endif
 }

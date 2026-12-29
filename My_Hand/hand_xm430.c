@@ -1,7 +1,7 @@
 #include "hand_xm430.h"
 #include "hand_model.h"
 
-bool Hand_Attach(HandControlState *h, const DXL_BusConfig *config, DXL_Device devices[HAND_AXIS_COUNT])
+bool Hand_Attach(HandControlContext *h, const DXL_BusConfig *config, DXL_Device devices[HAND_AXIS_COUNT])
 {
     DXL_Device *members[HAND_AXIS_COUNT];
     DXL_Result rc = DXL_BusInit(h->bus, config);
@@ -16,7 +16,7 @@ bool Hand_Attach(HandControlState *h, const DXL_BusConfig *config, DXL_Device de
     return rc == DXL_OK;
 }
 
-static bool failed(HandControlState *h, HandFaultSource source, DXL_Result rc)
+static bool failed(HandControlContext *h, HandFaultSource source, DXL_Result rc)
 {
     Hand_Fail(h, source, rc == DXL_OK ? DXL_ERR_DEVICE : rc);
     return false;
@@ -110,7 +110,7 @@ static DXL_Result configure_device(DXL_Device *d, StartupSettings settings)
     return rc == DXL_OK && goal != 0.0f ? DXL_ERR_DEVICE : rc;
 }
 
-bool Hand_Prepare(HandControlState *h, bool tryFast)
+bool Hand_Prepare(HandControlContext *h, bool tryFast)
 {
     if (Hand_PollFaults(h))
         return false;
@@ -121,7 +121,7 @@ bool Hand_Prepare(HandControlState *h, bool tryFast)
     DXL_Time end = DXL_DeadlineUs(DXL_NowUs(h->bus) + HAND_BOOT_TIMEOUT_US);
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
-        h->startupId = d->info.id;
+        h->startupMotorId = d->info.id;
         if (Hand_PollFaults(h))
             return false;
         DXL_Result rc = inspect_device(d, &settings[i], end);
@@ -131,7 +131,7 @@ bool Hand_Prepare(HandControlState *h, bool tryFast)
             tryFast = false;
     }
     /* Test this group's actual payload before any EEPROM changes. */
-    h->startupId = 0;
+    h->startupMotorId = 0;
     h->readMode = tryFast ? DXL_FAST_SYNC_READ : DXL_SYNC_READ;
     DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->feedback, end);
     if (rc != DXL_OK)
@@ -139,23 +139,26 @@ bool Hand_Prepare(HandControlState *h, bool tryFast)
 
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
-        h->startupId = d->info.id;
+        h->startupMotorId = d->info.id;
         if (Hand_PollFaults(h))
             return false;
         rc = configure_device(d, settings[i]);
         if (rc != DXL_OK)
             return failed(h, HAND_FAULT_CONFIG, rc);
     }
-    h->startupId = 0;
+    h->startupMotorId = 0;
     return Hand_ReadInitialFeedback(h);
 }
 
-bool Hand_Enable(HandControlState *h)
+bool Hand_Enable(HandControlContext *h)
 {
+    /* A second call after a failure must preserve the startup motor ID. */
+    if (h->fault.source != HAND_FAULT_NONE)
+        return false;
     DXL_Time timeout = DXL_TimeoutMs(HAND_IO_TIMEOUT_MS);
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
-        h->startupId = d->info.id;
+        h->startupMotorId = d->info.id;
         if (Hand_PollFaults(h))
             return false;
         DXL_Result rc = XM430_WriteTorqueEnable(d, true, timeout);
@@ -167,7 +170,7 @@ bool Hand_Enable(HandControlState *h)
             return failed(h, HAND_FAULT_ENABLE, rc);
         h->torqueOnMask |= (uint16_t)(1u << i);
     }
-    h->startupId = 0;
+    h->startupMotorId = 0;
     return !Hand_PollFaults(h);
 }
 
@@ -197,7 +200,7 @@ DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *
     return DXL_OK;
 }
 
-bool Hand_ReadInitialFeedback(HandControlState *h)
+bool Hand_ReadInitialFeedback(HandControlContext *h)
 {
     if (Hand_PollFaults(h))
         return false;
@@ -213,7 +216,7 @@ bool Hand_ReadInitialFeedback(HandControlState *h)
     return !Hand_PollFaults(h);
 }
 
-DXL_Result Hand_WriteCurrents(HandControlState *h, const float *goals, DXL_Time end)
+DXL_Result Hand_WriteCurrents(HandControlContext *h, const float *goals, DXL_Time end)
 {
     return XM430_SyncWriteGoalCurrent(&h->group, goals, HAND_AXIS_COUNT, end);
 }
@@ -229,7 +232,7 @@ static bool bus_ready(DXL_Bus *b, bool (*quiet)(void))
 /* A failed preflight can leave part of the group unidentified. Recheck only
  * those devices, then release the recognized subset without assuming that a
  * different model uses the XM430 torque register. Keep the original mask order. */
-static void stop_partial_group(HandControlState *h, bool (*quiet)(void), const bool *off)
+static void stop_partial_group(HandControlContext *h, bool (*quiet)(void), const bool *off)
 {
     DXL_Device *available[HAND_AXIS_COUNT];
     size_t count = 0;
@@ -249,19 +252,20 @@ static void stop_partial_group(HandControlState *h, bool (*quiet)(void), const b
     DXL_Group subset;
     if (count && DXL_GroupInit(&subset, available, count) == DXL_OK && bus_ready(h->bus, quiet)) {
         DXL_Result rc = XM430_SyncWriteTorqueEnable(&subset, off, count, time);
-        h->stopSent = rc == DXL_OK && count == HAND_AXIS_COUNT;
+        h->stop.torqueOffSent = rc == DXL_OK && count == HAND_AXIS_COUNT;
     }
 }
 
 /* Sync Write has no ACK. Only a subsequent read of register 102 confirms a
  * zero command. On a communication failure promptly escalate to torque off. */
-static bool stop_current(HandControlState *h, DXL_Time timeout)
+static bool try_zero_current(HandControlContext *h, DXL_Time timeout)
 {
     static const float zero[HAND_AXIS_COUNT] = {0};
-    h->zeroAttempted = true;
-    h->zeroWriteResult = Hand_WriteCurrents(h, zero, timeout);
-    h->zeroCurrentSent = h->zeroWriteResult == DXL_OK;
-    if (!h->zeroCurrentSent)
+    HandStopRecord *stop = &h->stop;
+    stop->zeroCurrentAttempted = true;
+    stop->zeroCurrentWriteResult = Hand_WriteCurrents(h, zero, timeout);
+    stop->zeroCurrentSent = stop->zeroCurrentWriteResult == DXL_OK;
+    if (!stop->zeroCurrentSent)
         return false;
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
@@ -273,35 +277,37 @@ static bool stop_current(HandControlState *h, DXL_Time timeout)
                 XM430_ReadGoalCurrent(d, &goal, timeout) != DXL_OK || goal != 0.0f)
                 return false;
         }
-        h->zeroCurrentMask |= (uint16_t)(1u << i);
+        stop->zeroCurrentMask |= (uint16_t)(1u << i);
     }
-    return h->zeroCurrentMask == HAND_ALL_AXES;
+    return stop->zeroCurrentMask == HAND_ALL_AXES;
 }
 
 /* Foreground only. The first failure is latched even if stop or recovery fails. */
-void Hand_StopTorque(HandControlState *h, bool (*quiet)(void))
+void Hand_TryStopMotors(HandControlContext *h, bool (*quiet)(void))
 {
     static const bool off[HAND_AXIS_COUNT] = {false};
     DXL_Bus *b = h->bus;
     DXL_Time timeout = DXL_TimeoutMs(HAND_IO_TIMEOUT_MS);
-    if (h->fault == HAND_FAULT_NONE || h->stopAttempted || h->group.count != HAND_AXIS_COUNT)
+    HandFaultRecord *fault = &h->fault;
+    HandStopRecord *stop = &h->stop;
+    if (fault->source == HAND_FAULT_NONE || stop->attempted || h->group.count != HAND_AXIS_COUNT)
         return;
-    h->stopAttempted = true;
+    stop->attempted = true;
     if (!bus_ready(b, quiet))
         return;
-    bool alert = h->result == DXL_ERR_HW_ALERT;
+    bool alert = fault->dxlResult == DXL_ERR_HW_ALERT;
     for (size_t i = 0; i < h->group.count; ++i)
-        alert |= (h->faultDiag.deviceError[i] & 0x80u) != 0;
+        alert |= (fault->dxlDiag.deviceError[i] & 0x80u) != 0;
     if (h->controlReady && h->torqueOnMask == HAND_ALL_AXES && !alert &&
-        h->result != DXL_ERR_DEVICE && h->result != DXL_ERR_UNSUPPORTED) {
-        if (stop_current(h, timeout))
+        fault->dxlResult != DXL_ERR_DEVICE && fault->dxlResult != DXL_ERR_UNSUPPORTED) {
+        if (try_zero_current(h, timeout))
             return;
-        h->fallbackUsed = true;
+        stop->fallbackUsed = true;
         if (!bus_ready(b, quiet))
             return;
     }
     DXL_Result rc = XM430_SyncWriteTorqueEnable(&h->group, off, DXL_ARRAY_SIZE(off), timeout);
-    h->stopSent = rc == DXL_OK;
+    stop->torqueOffSent = rc == DXL_OK;
     if (rc == DXL_ERR_UNSUPPORTED)
         stop_partial_group(h, quiet, off);
     for (size_t i = 0; i < h->group.count; ++i) {
@@ -318,19 +324,19 @@ void Hand_StopTorque(HandControlState *h, bool (*quiet)(void))
             if (XM430_ReadTorqueEnable(d, &enabled, timeout) != DXL_OK || enabled)
                 continue;
         }
-        h->torqueOffMask |= (uint16_t)(1u << i);
+        stop->torqueOffMask |= (uint16_t)(1u << i);
     }
     /* Single-device startup diagnostics use slot zero. Group errors follow
      * the hand's member order. Inspect alerts only after the stop attempt. */
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
-        if (h->startupId && h->startupId != d->info.id)
+        if (h->startupMotorId && h->startupMotorId != d->info.id)
             continue;
-        if (!(h->faultDiag.deviceError[h->startupId ? 0 : i] & 0x80u))
+        if (!(fault->dxlDiag.deviceError[h->startupMotorId ? 0 : i] & 0x80u))
             continue;
         if (!bus_ready(b, quiet))
             break;
-        if (XM430_ReadHardwareErrorStatus(d, &h->hardwareStatus[i], timeout) == DXL_OK)
-            h->hardwareStatusMask |= (uint16_t)(1u << i);
+        if (XM430_ReadHardwareErrorStatus(d, &fault->hardwareStatus[i], timeout) == DXL_OK)
+            fault->hardwareStatusMask |= (uint16_t)(1u << i);
     }
 }

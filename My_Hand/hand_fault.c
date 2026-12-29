@@ -67,35 +67,35 @@ static HandDetailCode detail_code(DXL_Result result)
 }
 
 /* Only the foreground commits a fault. Preserve its diagnostics across stop I/O. */
-static bool latch(HandControlState *h, HandFaultSource source,
+static bool latch(HandControlContext *h, HandFaultSource source,
                   DXL_Result result, HandErrorCode code)
 {
-    if (source == HAND_FAULT_NONE || h->fault != HAND_FAULT_NONE)
+    if (source == HAND_FAULT_NONE || h->fault.source != HAND_FAULT_NONE)
         return false;
-    h->fault = source;
-    h->result = result;
+    h->fault.source = source;
+    h->fault.dxlResult = result;
     h->status.errorCode = code;
     h->status.state = HAND_STATE_STOPPING;
     h->status.dxlDetail = detail_code(result);
-    DXL_GetLastDiag(h->bus, &h->faultDiag);
-    h->faultDiag.uartError |= DXL_GetBusState(h->bus).uartError;
+    DXL_GetLastDiag(h->bus, &h->fault.dxlDiag);
+    h->fault.dxlDiag.uartError |= DXL_GetBusState(h->bus).uartError;
     return true;
 }
 
-void Hand_Fail(HandControlState *h, HandFaultSource source, DXL_Result result)
+void Hand_Fail(HandControlContext *h, HandFaultSource source, DXL_Result result)
 {
     latch(h, source, result, error_code(source, result));
 }
 
-void Hand_FailFingerControl(HandControlState *h, uint8_t fingerIndex, FingerResult result)
+void Hand_FailFingerControl(HandControlContext *h, uint8_t fingerIndex, FingerResult result)
 {
     if (result != FINGER_OK && latch(h, HAND_FAULT_COMPUTE, DXL_OK, HAND_ERROR_CONTROL_INVALID)) {
-        h->faultFingerIndex = fingerIndex;
-        h->fingerResult = result;
+        h->fault.fingerIndex = fingerIndex;
+        h->fault.fingerResult = result;
     }
 }
 
-bool Hand_ModesAllowed(const HandControlState *h)
+bool Hand_ModesAllowed(const HandControlContext *h)
 {
     if (!HAND_COMM_MODE_MASK || !h->model)
         return false;
@@ -116,7 +116,7 @@ static void expire_errors(HandCommHealth *c, uint32_t now)
     }
 }
 
-static bool stale(HandControlState *h, uint32_t now)
+static bool stale(HandControlContext *h, uint32_t now)
 {
     if (now - h->comm.lastValidFeedbackUs < HAND_COMM_MAX_STALE_US &&
         now - h->comm.lastOutputUs < HAND_COMM_MAX_STALE_US)
@@ -127,7 +127,7 @@ static bool stale(HandControlState *h, uint32_t now)
 
 /* Poll in the foreground during the unused part of a skipped period. A
  * pending UART byte resets the quiet interval even if TIM6 has already fired. */
-void Hand_ObserveRecovery(HandControlState *h)
+void Hand_ObserveRecovery(HandControlContext *h)
 {
     HandCommHealth *c = &h->comm;
     if (!c->pending || Hand_PollFaults(h))
@@ -145,7 +145,7 @@ void Hand_ObserveRecovery(HandControlState *h)
     (void)stale(h, now);
 }
 
-bool Hand_RecoverFeedback(HandControlState *h, uint32_t end)
+bool Hand_RecoverFeedback(HandControlContext *h, uint32_t end)
 {
     HandCommHealth *c = &h->comm;
     Hand_ObserveRecovery(h);
@@ -164,7 +164,7 @@ bool Hand_RecoverFeedback(HandControlState *h, uint32_t end)
 
 /* Count a whole transaction once. Never skip a write, startup failure,
  * missed schedule, UART fault or unsuccessful DMA cleanup. */
-bool Hand_OnReadError(HandControlState *h, DXL_Result rc, uint32_t now)
+bool Hand_OnReadError(HandControlContext *h, DXL_Result rc, uint32_t now)
 {
     HandCommHealth *c = &h->comm;
     c->lastErrorDiag = h->readDiag;
@@ -186,14 +186,14 @@ bool Hand_OnReadError(HandControlState *h, DXL_Result rc, uint32_t now)
     ++c->consecutiveErrors;
     if (Hand_PollFaults(h))
         return false;
-    if (h->sequence != h->consumed) {
+    if (Hand_IsControlDue(h)) {
         Hand_Fail(h, HAND_FAULT_SCHEDULE, DXL_ERR_DEADLINE);
         return false;
     }
     if ((rc != DXL_ERR_CRC && !(HAND_COMM_ALLOW_TIMEOUT && rc == DXL_ERR_RX_TIMEOUT)) ||
         (rc == DXL_ERR_CRC && h->readMode == DXL_FAST_SYNC_READ &&
          h->readDiag.rxBytes != h->readDiag.minRxBytes) ||
-        (rc == DXL_ERR_CRC && DXL_DeadlineReached(now, h->scheduledUs + HAND_READ_US)) ||
+        (rc == DXL_ERR_CRC && DXL_DeadlineReached(now, h->timing.scheduledUs + HAND_READ_US)) ||
         !h->controlReady || !c->previousAllowed || !Hand_ModesAllowed(h) ||
         !h->sampleQuiet || h->readDiag.rxStopResult != DXL_OK || h->readDiag.uartError ||
         !DXL_GetBusState(h->bus).recoveryRequired) {
@@ -213,39 +213,43 @@ bool Hand_OnReadError(HandControlState *h, DXL_Result rc, uint32_t now)
     return !Hand_PollFaults(h);
 }
 
-bool Hand_RecordFeedback(HandControlState *h, uint32_t now)
+bool Hand_RecordFeedback(HandControlContext *h, uint32_t now)
 {
     HandCommHealth *c = &h->comm;
     expire_errors(c, now);
     if (c->consecutiveErrors && stale(h, now))
         return false;
     c->sampleUs = now - c->lastValidFeedbackUs;
-    if (h->completed && c->sampleUs > c->maxSampleUs)
+    if (h->timing.completed && c->sampleUs > c->maxSampleUs)
         c->maxSampleUs = c->sampleUs;
     c->lastValidFeedbackUs = now;
     return true;
 }
 
-bool Hand_PollFaults(HandControlState *h)
+bool Hand_PollFaults(HandControlContext *h)
 {
     HandFaultSource pending = h->pendingIrqFault;
     if (pending != HAND_FAULT_NONE)
         Hand_Fail(h, pending, DXL_OK);
     if (DXL_GetBusState(h->bus).uartError)
         Hand_Fail(h, HAND_FAULT_READ, DXL_ERR_UART);
-    return h->fault != HAND_FAULT_NONE;
+    return h->fault.source != HAND_FAULT_NONE;
 }
 
-void Hand_StopOnFault(HandControlState *h, bool (*quiet)(void))
+static uint16_t stop_flags(const HandStopRecord *stop)
 {
-    if (h->fault == HAND_FAULT_NONE)
+    return (stop->torqueOffMask & HAND_STOP_TORQUE_OFF_MASK) |
+        (stop->zeroCurrentAttempted ? HAND_STOP_ZERO_ATTEMPTED : 0u) |
+        (stop->zeroCurrentSent ? HAND_STOP_ZERO_SENT : 0u) |
+        (stop->zeroCurrentMask == HAND_ALL_AXES ? HAND_STOP_ZERO_CONFIRMED : 0u) |
+        (stop->fallbackUsed ? HAND_STOP_FALLBACK_USED : 0u);
+}
+
+void Hand_StopOnFault(HandControlContext *h, bool (*quiet)(void))
+{
+    if (h->fault.source == HAND_FAULT_NONE)
         Hand_Fail(h, HAND_FAULT_INIT, DXL_ERR_INVALID_PARAM);
-    Hand_StopTorque(h, quiet);
-    h->status.stopFlags = (h->torqueOffMask & HAND_STOP_TORQUE_OFF_MASK) |
-        (h->zeroAttempted ? HAND_STOP_ZERO_ATTEMPTED : 0u) |
-        (h->zeroCurrentSent ? HAND_STOP_ZERO_SENT : 0u) |
-        (h->zeroCurrentMask == HAND_ALL_AXES
-            ? HAND_STOP_ZERO_CONFIRMED : 0u) |
-        (h->fallbackUsed ? HAND_STOP_FALLBACK_USED : 0u);
+    Hand_TryStopMotors(h, quiet);
+    h->status.stopFlags = stop_flags(&h->stop);
     h->status.state = HAND_STATE_HALTED;
 }

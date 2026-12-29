@@ -51,14 +51,14 @@
 
 | 欄位 | 用途 |
 |---|---|
-| `comm.totalErrors / crcErrors / timeoutErrors / frameErrors` | 開機後控制讀取失敗累計及分類。啟動交易另看 faultDiag |
+| `comm.totalErrors / crcErrors / timeoutErrors / frameErrors` | 開機後控制讀取失敗累計及分類。啟動交易另看 `fault.dxlDiag` |
 | `comm.windowErrors / consecutiveErrors / recoveryCount` | 窗口、連續次數及完整恢復輪數 |
 | `comm.lastErrorDiag` | 故障讀取原始結果、rxStopResult、rxBytes、receivedMask、uartError。Fast 群組 CRC 不能由零遮罩推定故障軸 |
 | `comm.lastErrorUs / lastActivityUs / quietUs` | 讀取失敗時間、最後一次觀察到線路或硬體尚未安靜的時間、最近安靜時長。時間戳按無號 32 位差值處理 |
 | `comm.previousPeakMa / previousAllowed` | 最近一次成功傳送的命令峰值及當時是否符合容錯條件 |
 | `comm.lastRecoverySampleUs / lastRecoveryOutputGapUs / maxSampleUs` | 最近一次成功恢復時的取樣及電流命令間隔，以及歷史最大取樣間隔 |
-| `status / fault / result / faultDiag` | 對外診斷及首次鎖定原因。停機 I/O 不得覆寫首次故障 |
-| `zeroWriteResult / zeroCurrentMask / fallbackUsed / torqueOffMask` | 零命令傳送結果、零目標讀回、是否改走關扭矩、實際關扭矩讀回 |
+| `status`、`fault.source / dxlResult / dxlDiag` | 對外診斷及首次鎖定原因。停機 I/O 不得覆寫首次故障 |
+| `stop.zeroCurrentWriteResult / zeroCurrentMask / fallbackUsed / torqueOffMask` | 零命令傳送結果、零目標讀回、是否改走關扭矩、實際關扭矩讀回 |
 
 **調整順序**　先找出最晚殘留回覆及空隙上限，再決定安靜時間。安靜時間必須容得下最壞情況的停收和回覆延遲，並在下一拍前有足夠時間觀察。若兩項不能兼顧，關閉該類容錯。接著用測得的電流命令間隔和機構允許的維持時間設定 stale 上限。若增加連續次數，N 次略過後兩筆正常命令間隔約為 (N+1) × 1700 µs 加抖動，stale 限制仍優先。頻繁超限請先查供電、線路、切向及 UART 波形。
 
@@ -74,7 +74,7 @@
 | B5 | DXL 詳細碼，0 無、7 RX Timeout、8 UART、10 DMA 停收、13 CRC、19 Alert、20 Deadline、21 Recovery、23 Limit。數值見 [HandDetailCode](../My_Hand/hand_status.h)，轉換見 [detail_code](../My_Hand/hand_fault.c) |
 | B6～7 | 停機結果。bit 0～8 對應各軸已讀回 Torque Off，bit 9 已嘗試零電流，bit 10 零命令傳輸完成，bit 11 九軸已讀回零目標，bit 12 已轉入關扭矩備援 |
 
-當 B1～2 為 `0x0402`（手指控制失敗），[AppCan_EncodeStatus](../My_App/app_can_codec.c) 會沿用 B5 = 2。此時 `status.dxlDetail` 為 `HAND_DETAIL_NONE`，請查 `faultFingerIndex` 和 `fingerResult` 區分模式無效與力投影失敗。若尚未綁定整手狀態，ID 101 的 B0 和 ID 102 的 B7 都回報初始化中（4）。
+當 B1～2 為 `0x0402`（手指控制失敗），[AppCan_EncodeStatus](../My_App/app_can_codec.c) 會沿用 B5 = 2。此時 `status.dxlDetail` 為 `HAND_DETAIL_NONE`，請查 `fault.fingerIndex` 和 `fault.fingerResult` 區分模式無效與力投影失敗。若尚未綁定整手狀態，ID 101 的 B0 和 ID 102 的 B7 都回報初始化中（4）。
 
 ID 102 的 B5～6 及 B7 另帶整手警告與狀態，保留 B0～4 和 ID 103。ID 15 的 B0 bit 7 僅清整手警告，bit 0～2 沿用逐指行為。停機時 ID 15 無效。一般 TX 佇列滿會丟棄當筆並告警，持續 100 ms 無法將待送幀交給 Mailbox 則停機。一般控制僅接受標準資料框並檢查最小 DLC。
 

@@ -1,6 +1,7 @@
 """Cross-link the Keil C source list with Arm GCC and run a hardware-free replay."""
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,16 @@ def run():
                         or found[0]['st_info']['type'] != 'STT_OBJECT' or not found[0]['st_size']):
                     raise RuntimeError(f'Missing or ambiguous global Watch object: {name}')
         print('PASS firmware C link', len(sources), 'sources, six callbacks and', len(watch), 'Watch objects')
+
+        # Linking checks the global name only. Type-check simple member paths
+        # from both Keil Watch windows against the current control context.
+        paths = [item.text.split(',')[0] for item in options.findall('.//Ww/ItemText')
+                 if item.text and re.fullmatch(r'hand_control(?:\.\w+)+', item.text.split(',')[0])]
+        declarations = ['#include "hand_control.h"', 'extern HandControlContext hand_control;']
+        checks = [f'_Static_assert(sizeof({path}) > 0, "{path}");' for path in paths]
+        subprocess.run([cc, *flags, '-fsyntax-only', '-x', 'c', '-'], cwd=ROOT,
+                       input='\n'.join(declarations + checks), text=True, check=True)
+        print('PASS', len(paths), 'hand_control Watch member paths')
 
         # The CAN command layer only needs the hand interface, not the model or HAL.
         subprocess.run([cc, '-std=c11', '-mcpu=cortex-m4', '-mthumb', '-Wall', '-Wextra',

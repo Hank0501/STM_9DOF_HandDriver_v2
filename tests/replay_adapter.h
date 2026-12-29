@@ -7,7 +7,7 @@
 #include "hand_control.h"
 #include "hand_model_08.h"
 
-static HandControlState hand_control = {.model = &hand_model_08, .bus = &f.bus};
+static HandControlContext hand_control = {.model = &hand_model_08, .bus = &f.bus};
 static DXL_Device motors[HAND_AXIS_COUNT];
 static AppCanContext app_can;
 static FingerReportControl finger_report[FINGER_NUM];

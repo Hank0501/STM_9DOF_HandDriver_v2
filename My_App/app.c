@@ -13,7 +13,7 @@
 #define CAN_TX_STALL_US 100000u
 
 /* App owns these objects. Keep the symbols accessible in the debugger. */
-HandControlState hand_control = {
+HandControlContext hand_control = {
   .model = &hand_model_08,
   .status = {.state = HAND_STATE_INITIALIZING}
 };
@@ -103,7 +103,7 @@ void App_Init(void)
 
 void App_OnControlStart(uint32_t nowUs)
 {
-  hand_control.scheduledUs = nowUs;
+  hand_control.timing.scheduledUs = nowUs;
 }
 
 void App_OnControlTick(uint32_t nowUs)
@@ -147,13 +147,13 @@ void App_Poll(void)
     hand_control.status.warningFlags |= HAND_WARN_BUTTON;
   }
 
-  if (hand_control.sequence != hand_control.consumed)
+  if (Hand_IsControlDue(&hand_control))
   {
     HandStepResult step = Hand_Step(&hand_control, goal_current_list, Hand_Compute);
     if (step == HAND_STEP_FATAL)
       halt_on_fault();
     else if (step == HAND_STEP_OK)
-      time_pass = (int)(hand_control.elapsedUs / 100u);
+      time_pass = (int)(hand_control.timing.elapsedUs / 100u);
     return;
   }
   if (hand_control.comm.pending) {
@@ -166,20 +166,20 @@ void App_Poll(void)
 
   // Service bounded CAN work and yield to a tick between messages.
   CAN_Frame rx_frame;
-  for (unsigned n = 0; n < CAN_RX_BUDGET && hand_control.sequence == hand_control.consumed &&
+  for (unsigned n = 0; n < CAN_RX_BUDGET && !Hand_IsControlDue(&hand_control) &&
        !Hand_PollFaults(&hand_control) && CAN_Queue_Pop(&can_rx_queue, &rx_frame); ++n)
   {
     if (!AppCan_ProcessFrame(&app_can, &rx_frame))
       hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
   }
   for (int report = 0; report < REPORT_COUNT; ++report) {
-    if (hand_control.sequence != hand_control.consumed || Hand_PollFaults(&hand_control))
+    if (Hand_IsControlDue(&hand_control) || Hand_PollFaults(&hand_control))
       return;
     if (!AppCan_QueueReports(&app_can, (HandReportType)report))
       hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
   }
 
-  for (unsigned n = 0; n < CAN_TX_BUDGET && hand_control.sequence == hand_control.consumed &&
+  for (unsigned n = 0; n < CAN_TX_BUDGET && !Hand_IsControlDue(&hand_control) &&
        !Hand_PollFaults(&hand_control) && Board_CanSend(); ++n)
   {
     CAN_Frame tx_frame;

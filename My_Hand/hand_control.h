@@ -24,41 +24,47 @@
 #error Recovery must fit in a control period
 #endif
 
-struct HandControlState {
+typedef struct {
+    /* Published by TIM6. The foreground owns the remaining fields. */
+    volatile uint32_t sequence, scheduledUs;
+    uint32_t consumed, missed, completed;
+    uint32_t latenessUs, readUs, computeUs, writeUs, elapsedUs, maxElapsedUs;
+} HandTiming;
+
+struct HandControlContext {
     HandModel *model;
     DXL_Bus *bus;
     DXL_Group group;
     DXL_ReadMode readMode;
-    HandFeedback feedback;
-    uint8_t hardwareStatus[HAND_AXIS_COUNT];
-    DXL_Diag readDiag, writeDiag, faultDiag;
-    volatile HandFaultSource pendingIrqFault;
-    HandFaultSource fault;
-    HandStatus status;
-    HandCommHealth comm;
     bool (*sampleQuiet)(void);
+
+    uint8_t startupMotorId; /* Nonzero during an individual startup transaction. */
+    uint16_t torqueOnMask;
     bool controlReady;
-    DXL_Result result;
-    FingerResult fingerResult;
-    uint8_t faultFingerIndex; /* Valid only when fingerResult != FINGER_OK. */
-    uint8_t startupId;
-    uint16_t torqueOnMask, torqueOffMask, hardwareStatusMask;
-    bool stopAttempted, stopSent;
-    bool zeroAttempted, zeroCurrentSent, fallbackUsed;
-    uint16_t zeroCurrentMask;
-    DXL_Result zeroWriteResult;
-    volatile uint32_t sequence, scheduledUs;
-    uint32_t consumed, missed, completed;
-    uint32_t latenessUs, readUs, computeUs, writeUs, elapsedUs, maxElapsedUs;
+
+    HandTiming timing;
+    HandFeedback feedback;
+    DXL_Diag readDiag, writeDiag;
+    HandCommHealth comm;
+
+    volatile HandFaultSource pendingIrqFault;
+    HandFaultRecord fault;
+    HandStopRecord stop;
+    HandStatus status; /* Public diagnostics shared with the CAN layer. */
 };
 
-typedef void (*HandCompute)(HandControlState *h, const HandFeedback *feedback, float *goals);
+static inline bool Hand_IsControlDue(const HandControlContext *h)
+{
+    return h->timing.sequence != h->timing.consumed;
+}
+
+typedef enum { HAND_STEP_IDLE, HAND_STEP_OK, HAND_STEP_SKIPPED, HAND_STEP_FATAL } HandStepResult;
+typedef void (*HandCompute)(HandControlContext *h, const HandFeedback *feedback, float *goals);
 
 void Hand_InitControllers(HandModel *model);
-void Hand_Tick(HandControlState *h, uint32_t now);
-typedef enum { HAND_STEP_IDLE, HAND_STEP_OK, HAND_STEP_SKIPPED, HAND_STEP_FATAL } HandStepResult;
-HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute);
-void Hand_Compute(HandControlState *h, const HandFeedback *feedback, float *goals);
+void Hand_Tick(HandControlContext *h, uint32_t now);
+HandStepResult Hand_Step(HandControlContext *h, float *goals, HandCompute compute);
+void Hand_Compute(HandControlContext *h, const HandFeedback *feedback, float *goals);
 
 /* Joint torque in N-mm to actuator current in mA, including position compensation. */
 void Hand_ComputeGoalCurrent(const Finger *finger, FingerController *controller);

@@ -44,7 +44,7 @@ main.c
        ├─ My_Hand/hand_model_08.c        三指組合與馬達軸序
        │    └─ My_Finger/finger_model_08.c  三指實例、FK、預設參數
        └─ My_Hand/hand_control.c         排程、整手運算順序、扭矩轉電流
-            ├─ hand_xm430.c              馬達設定、群組讀寫、停扭矩及確認
+            ├─ hand_xm430.c              馬達設定、群組讀寫、零電流與關扭矩確認
             ├─ hand_feedback.c           軸序分派與監控陣列
             ├─ My_Finger/finger_runtime.c    單指初始化、關節更新、模式與控制
             │    ├─ my_finger.c、finger_math.c    運動學、動力學及矩陣運算
@@ -54,7 +54,7 @@ main.c
             └─ hand_fault.c              首次故障、通訊復原、停機協調
 ```
 
-- **整手狀態**　[app.c](My_App/app.c) 定義 `HandControlState hand_control`，保存交易、期限、診斷及故障。`hand_control.model` 指向 [hand_model_08.c](My_Hand/hand_model_08.c) 的 `hand_model_08`。這個 [HandModel](My_Hand/hand_model.h) 保存三個手指指標、軸表指標與掌部重力。
+- **整手控制資料**　[app.c](My_App/app.c) 定義 `HandControlContext hand_control`，保存交易、期限、診斷及故障。`hand_control.model` 指向 [hand_model_08.c](My_Hand/hand_model_08.c) 的 `hand_model_08`。這個 [HandModel](My_Hand/hand_model.h) 保存三個手指指標、軸表指標與掌部重力。
 - **單指狀態**　[finger_model_08.c](My_Finger/finger_model_08.c) 依拇指、食指、中指分段。每段集中定義該指的正向運動學（FK）函式、預設參數和 [FingerSystem](My_Finger/finger_runtime.h) 實例。三指各自的機構常數放在 [finger_config_08hand.h](My_Finger/finger_config_08hand.h)。
 - **模組邊界**　CAN 格式只在 `My_App` 解讀，`My_Hand` 接收 [HandCommand](My_Hand/hand_command.h) 中已換算的物理量。通用佇列、手指與生成器都不需要知道 CAN ID 或馬達 ID。XM430 的通訊與暫存器操作使用既有的 `../../Lib/XM430_STM_Library`。
 
@@ -75,11 +75,21 @@ main.c
 
 ### 共用型別與標頭依賴
 
-[hand_types.h](My_Hand/hand_types.h) 集中定義 `FINGER_NUM`、`HAND_AXIS_COUNT`，以及 `HandModel`、`HandControlState` 的前置宣告。標頭若只接收這兩種型別的指標，引用 `hand_types.h` 即可。宣告實體、存取成員或取得大小時，需再引用 [hand_model.h](My_Hand/hand_model.h) 或 [hand_control.h](My_Hand/hand_control.h)。
+[hand_types.h](My_Hand/hand_types.h) 集中定義 `FINGER_NUM`、`HAND_AXIS_COUNT`，以及 `HandModel`、`HandControlContext` 的前置宣告。標頭若只接收這兩種型別的指標，引用 `hand_types.h` 即可。宣告實體、存取成員或取得大小時，需再引用 [hand_model.h](My_Hand/hand_model.h) 或 [hand_control.h](My_Hand/hand_control.h)。
 
 [hand_command.h](My_Hand/hand_command.h) 定義命令與查詢介面，[hand_model.h](My_Hand/hand_model.h) 定義機器手模型，兩者各自引用 `hand_types.h`。[hand_command.c](My_Hand/hand_command.c) 同時引用兩個標頭來操作模型。CAN 指令處理、編解碼與回報計時可以只用 `My_App`、`My_CANBus` 和 `My_Hand` 的標頭編譯。
 
-[hand_status.h](My_Hand/hand_status.h) 集中定義 `HandStatus`。`state`、`errorCode`、`dxlDetail` 各取一個列舉值，`warningFlags` 與 `stopFlags` 可以同時設定多個位元。CAN 依欄位編碼，固定傳送 8 bytes。`HandFaultSource` 供內部判斷故障來源，定義在 [hand_fault.h](My_Hand/hand_fault.h)。
+[HandControlContext](My_Hand/hand_control.h) 保存整手控制所需的資料。看 `hand_control` 時，可以依問題展開對應欄位。
+
+| 想知道什麼 | 欄位 | 型別與定義位置 |
+|---|---|---|
+| 目前處於哪個狀態、上位機會收到哪些診斷 | `status` | [HandStatus](My_Hand/hand_status.h) |
+| 第一次致命故障發生在哪個階段、當時的手指或馬達結果 | `fault` | [HandFaultRecord](My_Hand/hand_fault.h) |
+| 哪些停機命令已送出、哪些軸已讀回確認 | `stop` | [HandStopRecord](My_Hand/hand_fault.h) |
+| 哪一拍漏掉、讀取與運算各花多久 | `timing` | [HandTiming](My_Hand/hand_control.h) |
+| 讀取錯誤次數、復原進度與最近一次失敗交易 | `comm` | [HandCommHealth](My_Hand/hand_fault.h) |
+
+`status.state`、`status.errorCode`、`status.dxlDetail` 各取一個列舉值，`warningFlags` 與 `stopFlags` 可同時設定多個位元。[CAN 編碼器](My_App/app_can_codec.c) 逐欄填入 8 bytes，與編譯器選用的列舉大小無關。`fault.source` 使用內部的 `HandFaultSource`。例如運算逾時時，來源為 `HAND_FAULT_COMPUTE`，錯誤碼為 `HAND_ERROR_CONTROL_DEADLINE`，狀態從 `HAND_STATE_STOPPING` 變成 `HAND_STATE_HALTED`。
 
 ### 板級介面與中斷
 
@@ -94,7 +104,7 @@ main.c
 | PA0 | 記錄按鍵中斷並提供讀取服務 | `App_Poll` 查詢 `Board_ButtonPressed` |
 | UART TX 完成、錯誤、RX 取消完成 | 在 callback 內立即轉交對應的 DXL 事件 | `DXL_OnTxComplete`、`DXL_OnUartError`、`DXL_OnRxStopped`，維持切向時序 |
 
-換板時先改 CubeMX 與 `main.c` 的接線和板級實作。板級程式不直接讀寫 `HandControlState` 或 App 的佇列索引。新增模組檔案優先採用所在目錄的前綴，例如 `My_App/app_can.c`。原有 `my_can_table.h`、`my_canbus.c` 等沿用舊名。手部訂閱和編解碼使用手指遮罩、物理量及 `HandCommand`，所以歸在 `My_App`。`My_CANBus` 可在沒有手部標頭的專案單獨使用。
+換板時先改 CubeMX 與 `main.c` 的接線和板級實作。板級程式不直接讀寫 `HandControlContext` 或 App 的佇列索引。新增模組檔案優先採用所在目錄的前綴，例如 `My_App/app_can.c`。原有 `my_can_table.h`、`my_canbus.c` 等沿用舊名。手部訂閱和編解碼使用手指遮罩、物理量及 `HandCommand`，所以歸在 `My_App`。`My_CANBus` 可在沒有手部標頭的專案單獨使用。
 
 ### 啟動與每輪控制
 
@@ -181,21 +191,23 @@ main.c
 
 各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷把接收錯誤寫入 `hand_control.pendingIrqFault` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
 
-1. [hand_fault.c](My_Hand/hand_fault.c) 只鎖定第一個致命故障。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `faultFingerIndex`（從 0 起算）和 `fingerResult`。兩條路徑都保留當時最近一筆交易的 `faultDiag`，後續停機讀寫不會覆寫它。
+1. [hand_fault.c](My_Hand/hand_fault.c) 只鎖定第一個致命故障。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
 2. App 層的私有函式 [halt_on_fault](My_App/app.c) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
-3. 運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `torqueOffMask`。通訊失效可能使兩者都無法完成。
+3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
 4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_COMM_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 
 先看 `hand_control.status` 的 `state` 和 `errorCode`，再用 `warningFlags` 確認曾發生的警告，以 `stopFlags` 確認停機處置。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
 
 ### Keil Watch 與變數歸屬
 
-[Watch 設定](MDK-ARM/Hand_driver_v2.uvoptx) 的 Watch 1 已更新重力向量路徑，Watch 2 的 `thumb_sys` 來源路徑指向 `My_Finger/finger_model_08.c`，並保留 `hand_control`、`app_can`、`finger_report` 及 `dxl`。各模組仍在自己的 .c 檔定義和管理狀態，供監看用的符號保留外部連結。正式跨模組操作沿用函式介面，公開標頭不為除錯額外宣告全域變數。中斷共用的旗標與計數保留 `volatile`。
+[Keil 設定](MDK-ARM/Hand_driver_v2.uvoptx) 的 Watch 1 可直接展開 `hand_control.status` 和 `hand_control.fault`，Watch 2 可查看 `hand_control.stop`、`hand_control.timing` 及完整的 `hand_control`。各模組仍在自己的 .c 檔定義和管理狀態，供監看用的符號保留外部連結。正式跨模組操作沿用函式介面，公開標頭不為除錯額外宣告全域變數。中斷共用的旗標與計數保留 `volatile`。
 
 | 查看內容 | Watch 表達式 |
 |---|---|
-| 首次故障與通訊診斷 | `hand_control.fault`、`hand_control.result`、`hand_control.faultDiag`、`hand_control.status`、`hand_control.comm` |
-| 本輪計時與馬達物件 | `hand_control.elapsedUs`、`time_pass`、`myServoList`、`dxl`、`servoBound` |
+| 首次故障與通訊診斷 | `hand_control.fault.source`、`hand_control.fault.dxlResult`、`hand_control.fault.dxlDiag`、`hand_control.comm` |
+| 手指控制失敗 | `hand_control.fault.fingerResult`、`hand_control.fault.fingerIndex` |
+| 停機確認 | `hand_control.stop.zeroCurrentMask`、`hand_control.stop.torqueOffMask` |
+| 本輪計時與馬達物件 | `hand_control.timing.elapsedUs`、`time_pass`、`myServoList`、`dxl`、`servoBound` |
 | 手型、軸序、重力 | `hand_model_08.fingers`、`hand_model_08.axes[0]`、`hand_model_08.gravity` |
 | 最近一次完整的九軸回授 | `hand_control.feedback`，第一軸資料可看 `hand_control.feedback.axis[0]` |
 | 手指與九軸資料 | `thumb_sys`、`index_sys`、`middle_sys`、`goal_current_list`、`cur_ang_list`、`cur_vel_list`、`cur_current_list` |

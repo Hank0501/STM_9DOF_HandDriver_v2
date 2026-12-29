@@ -9,7 +9,7 @@
 #include "my_can_table.h"
 
 /* Inspect the same objects a debugger sees, without exposing them in app.h. */
-extern HandControlState hand_control;
+extern HandControlContext hand_control;
 extern AppCanContext app_can;
 extern CAN_Queue can_tx_queue;
 extern FingerReportControl finger_report[FINGER_NUM];
@@ -112,7 +112,7 @@ bool Board_Send(CAN_Frame *frame)
 {
     if (frame->dlc != 8 || (stage != 6 && stage != 7))
         f.orderingFault = true;
-    if (stage == 7 && !bootFault && (zeroWrites != 1 || hand_control.zeroCurrentMask != 511))
+    if (stage == 7 && !bootFault && (zeroWrites != 1 || hand_control.stop.zeroCurrentMask != 511))
         f.orderingFault = true;
     lastFrame = *frame;
     ++sent;
@@ -150,8 +150,8 @@ int main(void)
     App_Init();
     if (bootFault) {
         CHECK(stage == 7 && !f.orderingFault && diagnosticStarted && !sent);
-        CHECK(hand_control.status.state == HAND_STATE_HALTED && hand_control.startupId == 4);
-        CHECK(!zeroWrites && !writes && stops == 1 && hand_control.torqueOffMask == 503);
+        CHECK(hand_control.status.state == HAND_STATE_HALTED && hand_control.startupMotorId == 4);
+        CHECK(!zeroWrites && !writes && stops == 1 && hand_control.stop.torqueOffMask == 503);
         mailboxBusy = false;
         App_Poll();
         CHECK(sent == 1 && lastId == 100 && dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_INIT);
@@ -204,7 +204,7 @@ int main(void)
         CHECK(CAN_Queue_Push(&can_tx_queue, &ping));
     CHECK(App_OnCanRx(&ping));
     App_Poll();
-    CHECK(hand_control.status.warningFlags == HAND_WARN_CAN_TX_DROP && !hand_control.fault);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_CAN_TX_DROP && hand_control.fault.source == HAND_FAULT_NONE);
     CHECK(sent == 5 && !stops && !zeroWrites);
     for (unsigned i = 0; i < 60; ++i) {
         tick();
@@ -231,7 +231,7 @@ int main(void)
     CHECK(writes == 2 && !hand_control.comm.pending && zeroWrites == 1);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_READ && lastFrame.data[5] == 13);
-    CHECK(hand_control.zeroCurrentMask == HAND_ALL_AXES && !f.orderingFault);
+    CHECK(hand_control.stop.zeroCurrentMask == HAND_ALL_AXES && !f.orderingFault);
     return 0;
 #elif defined(TEST_CRC_RECOVERY)
     {
@@ -268,7 +268,7 @@ int main(void)
         CHECK(lastId == 100 && lastFrame.data[0] == HAND_STATE_HALTED && lastFrame.data[5] == 13);
         CHECK(dxl_u16(lastFrame.data+1) == expected && lastFrame.data[3] == 9);
         CHECK(sent == 7 && writes == 3 && zeroWrites == 1 && quietCalls == 1 && !f.orderingFault);
-        CHECK(hand_control.comm.windowErrors == 3 && hand_control.zeroCurrentMask == 511);
+        CHECK(hand_control.comm.windowErrors == 3 && hand_control.stop.zeroCurrentMask == 511);
         return 0;
     }
 #endif
@@ -303,7 +303,7 @@ int main(void)
     rejectTx = true;
     CHECK(App_OnCanRx(&ping));
     App_Poll();
-    CHECK(sent == 8 && !stops && hand_control.fault == HAND_FAULT_CAN_TX);
+    CHECK(sent == 8 && !stops && hand_control.fault.source == HAND_FAULT_CAN_TX);
     CHECK(!hand_control.status.warningFlags && !dxl_u16(lastFrame.data+3) && !lastFrame.data[5]);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_CAN_TX && dxl_u16(lastFrame.data+6) == 0x0e00);
@@ -329,6 +329,6 @@ int main(void)
         CHECK(lastId == CANID_PING_RESP && !memcmp(lastFrame.data, event.data, 8));
     }
     CHECK(sent == 10 && writes == 2 && zeroWrites == 1 && !stops && !f.orderingFault);
-    CHECK(enabled_mask() == 511 && hand_control.fault == HAND_FAULT_CAN_TX);
+    CHECK(enabled_mask() == 511 && hand_control.fault.source == HAND_FAULT_CAN_TX);
     return 0;
 }

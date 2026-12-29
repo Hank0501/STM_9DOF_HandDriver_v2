@@ -22,6 +22,33 @@ typedef enum {
     HAND_FAULT_TIMER
 } HandFaultSource;
 
+/* The first fatal error and the last DXL transaction at that instant.
+ * A CAN or finger failure can have dxlResult == DXL_OK. */
+typedef struct {
+    HandFaultSource source;
+    DXL_Result dxlResult;
+    DXL_Diag dxlDiag;
+    FingerResult fingerResult;
+    uint8_t fingerIndex; /* Zero-based, valid only for fingerResult != FINGER_OK. */
+
+    /* Filled after the torque-off attempt for motors reporting Alert.
+     * Bit i confirms a successful Hardware Error Status read for axis i. */
+    uint16_t hardwareStatusMask;
+    uint8_t hardwareStatus[HAND_AXIS_COUNT];
+} HandFaultRecord;
+
+/* Sent describes completion of the group write. A mask requires readback. */
+typedef struct {
+    bool attempted;
+    bool zeroCurrentAttempted;
+    DXL_Result zeroCurrentWriteResult;
+    bool zeroCurrentSent;
+    uint16_t zeroCurrentMask;
+    bool fallbackUsed;
+    bool torqueOffSent;
+    uint16_t torqueOffMask;
+} HandStopRecord;
+
 typedef struct {
     uint32_t totalErrors, crcErrors, timeoutErrors, frameErrors, recoveryCount;
     uint32_t lastErrorUs, lastValidFeedbackUs, lastOutputUs;
@@ -35,14 +62,14 @@ typedef struct {
     DXL_Diag lastErrorDiag;
 } HandCommHealth;
 
-void Hand_Fail(HandControlState *h, HandFaultSource source, DXL_Result result);
-void Hand_FailFingerControl(HandControlState *h, uint8_t fingerIndex, FingerResult result);
-bool Hand_PollFaults(HandControlState *h);
-void Hand_ObserveRecovery(HandControlState *h);
-bool Hand_RecoverFeedback(HandControlState *h, uint32_t end);
-bool Hand_OnReadError(HandControlState *h, DXL_Result rc, uint32_t now);
-bool Hand_RecordFeedback(HandControlState *h, uint32_t now);
-bool Hand_ModesAllowed(const HandControlState *h);
-void Hand_StopOnFault(HandControlState *h, bool (*quiet)(void));
+void Hand_Fail(HandControlContext *h, HandFaultSource source, DXL_Result result);
+void Hand_FailFingerControl(HandControlContext *h, uint8_t fingerIndex, FingerResult result);
+bool Hand_PollFaults(HandControlContext *h);
+void Hand_ObserveRecovery(HandControlContext *h);
+bool Hand_RecoverFeedback(HandControlContext *h, uint32_t end);
+bool Hand_OnReadError(HandControlContext *h, DXL_Result rc, uint32_t now);
+bool Hand_RecordFeedback(HandControlContext *h, uint32_t now);
+bool Hand_ModesAllowed(const HandControlContext *h);
+void Hand_StopOnFault(HandControlContext *h, bool (*quiet)(void));
 
 #endif

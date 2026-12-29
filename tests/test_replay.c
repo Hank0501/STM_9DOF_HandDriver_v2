@@ -277,7 +277,7 @@ int main(void)
         tick();
     }
     CHECK(c->control_mode == FINGER_FORCE_CTRL && c->f_ramp_torque.ramping);
-    CHECK(hand_control.fault == HAND_FAULT_NONE);
+    CHECK(hand_control.fault.source == HAND_FAULT_NONE);
     for (unsigned j = 0; j < HAND_AXIS_COUNT; ++j) CHECK(isfinite(goal_current_list[j]));
     SEND(1, 0, 0);
     SEND(2, 1);
@@ -357,11 +357,11 @@ int main(void)
     SEND(1, 255, 2);
     SEND(255, 1);
     CHECK(!t->queue.count && c->control_mode_buffer == FINGER_POS_CTRL);
-    CHECK(hand_control.fault == HAND_FAULT_NONE && CAN_Queue_IsEmpty(&tx_queue));
+    CHECK(hand_control.fault.source == HAND_FAULT_NONE && CAN_Queue_IsEmpty(&tx_queue));
     rc = check_report_controls();
     if (rc) return rc;
     for (int i = 0; i < CAN_FIFO_SIZE; ++i)
         SEND(0, 0);
-    CHECK(hand_control.fault == HAND_FAULT_CAN_TX && CAN_Queue_IsFull(&tx_queue));
+    CHECK(hand_control.fault.source == HAND_FAULT_CAN_TX && CAN_Queue_IsFull(&tx_queue));
     return check_finger_tuning();
 }

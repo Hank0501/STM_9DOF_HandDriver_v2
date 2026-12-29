@@ -10,6 +10,6 @@
 #define HAND_ALL_AXES ((1u << HAND_AXIS_COUNT) - 1u)
 
 typedef struct HandModel HandModel;
-typedef struct HandControlState HandControlState;
+typedef struct HandControlContext HandControlContext;
 
 #endif
