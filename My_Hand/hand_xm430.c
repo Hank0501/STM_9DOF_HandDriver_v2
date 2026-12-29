@@ -195,7 +195,6 @@ DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *
         a->velocity_rpm = XM430_VelocityToRPM(a->rawVelocity);
         a->position_deg = XM430_PositionToDegree(a->rawPosition);
     }
-    frame->count = HAND_AXIS_COUNT;
     return DXL_OK;
 }
 

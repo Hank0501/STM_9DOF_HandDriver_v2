@@ -5,7 +5,9 @@
 #include "finger_runtime.h"
 
 typedef struct {
-    uint8_t id, finger, joint;
+    uint8_t id;     /* Motor ID on the DYNAMIXEL bus. */
+    uint8_t finger; /* Zero-based index into HandModel.fingers[]. */
+    uint8_t joint;  /* Joint index within this finger, starting at 0 nearest the palm. */
 } HandAxis;
 
 struct HandModel {

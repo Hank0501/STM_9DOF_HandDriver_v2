@@ -11,7 +11,6 @@ typedef struct {
 } HandAxisFeedback;
 
 typedef struct {
-    uint8_t count;
     HandAxisFeedback axis[HAND_AXIS_COUNT];
 } HandFeedback;
 

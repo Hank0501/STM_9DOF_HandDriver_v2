@@ -28,9 +28,14 @@ static bool quiet(void)
 
 static void compute(HandControlState *h, const HandFeedback *frame, float *output)
 {
-    (void)h;
-    if (!readDone || frame->count != 9 || frame->axis[8].rawCurrent != 9 || f.rx.State)
+    if (!readDone || f.rx.State)
         f.orderingFault = true;
+    /* Each simulated servo reports its ID as the raw current. */
+    for (size_t i = 0; i < HAND_AXIS_COUNT; ++i) {
+        const uint8_t id = h->group.members[i]->info.id;
+        if (frame->axis[i].id != id || frame->axis[i].rawCurrent != id)
+            f.orderingFault = true;
+    }
     readDone = false;
     ++computes;
     output[0] = badGoal ? NAN : -5.38f;
