@@ -110,16 +110,20 @@ CAN_Frame AppCan_EncodeStatus(HandStatus s, bool event)
     frame.data[2] = (uint8_t)(s.errorCode >> 8);
     frame.data[3] = (uint8_t)s.warningFlags;
     frame.data[4] = (uint8_t)(s.warningFlags >> 8);
-    frame.data[5] = (uint8_t)s.dxlDetail;
+    /* Preserve the original invalid-parameter byte for control failures.
+     * The controller records FingerResult independently of DXL diagnostics. */
+    frame.data[5] = s.errorCode == HAND_ERROR_CONTROL_INVALID
+        ? HAND_DETAIL_DXL_INVALID_PARAM : (uint8_t)s.dxlDetail;
     frame.data[6] = (uint8_t)s.stopFlags;
     frame.data[7] = (uint8_t)(s.stopFlags >> 8);
     return frame;
 }
 
-CAN_Frame AppCan_EncodeFinger(uint8_t finger, HandFingerState s)
+CAN_Frame AppCan_EncodeFinger(uint8_t finger, HandFingerState s, HandStatus status)
 {
     return (CAN_Frame){CANID_FINGER_STATE_RESP, 8,
-        {finger, s.mode, s.completed, unit_byte(s.maxStall), s.warningMask}};
+        {finger, s.mode, s.completed, unit_byte(s.maxStall), s.warningMask,
+         (uint8_t)status.warningFlags, (uint8_t)(status.warningFlags >> 8), (uint8_t)status.state}};
 }
 
 CAN_Frame AppCan_EncodeJoint(uint8_t finger, uint8_t joint, HandJointState s)

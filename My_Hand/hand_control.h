@@ -39,6 +39,8 @@ struct HandControlState {
     bool (*sampleQuiet)(void);
     bool controlReady;
     DXL_Result result;
+    FingerResult fingerResult;
+    uint8_t faultFingerIndex; /* Valid only when fingerResult != FINGER_OK. */
     uint8_t startupId;
     uint16_t torqueOnMask, torqueOffMask, hardwareStatusMask;
     bool stopAttempted, stopSent;

@@ -3,11 +3,19 @@
 #include "hand_command.h"
 #include "my_can_table.h"
 
-void AppCan_Init(AppCanContext *context, HandModel *model, CAN_Queue *tx_queue,
-                 FingerReportControl reports[FINGER_NUM])
+void AppCan_Init(AppCanContext *context, HandModel *model, HandStatus *status,
+                 CAN_Queue *tx_queue, FingerReportControl reports[FINGER_NUM])
 {
-    *context = (AppCanContext){.model = model, .tx_queue = tx_queue, .reports = reports};
+    *context = (AppCanContext){
+        .model = model, .status = status, .tx_queue = tx_queue, .reports = reports
+    };
     AppReport_Init(reports);
+}
+
+/* Zero on the wire means RUNNING. Never infer readiness from a missing status. */
+static HandStatus report_status(const AppCanContext *context)
+{
+    return context->status ? *context->status : (HandStatus){.state = HAND_STATE_INITIALIZING};
 }
 
 static bool enqueue(AppCanContext *context, CAN_Frame frame)
@@ -29,8 +37,7 @@ bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
     AppCanMessage message;
     switch (AppCan_Decode(frame, &message)) {
     case CAN_PING:
-        return enqueue(context, AppCan_EncodeStatus(
-            context->status ? *context->status : (HandStatus){0}, false));
+        return enqueue(context, AppCan_EncodeStatus(report_status(context), false));
     case CAN_SUBSCRIBE:
         AppReport_Subscribe(context->reports, message.report, message.command.mask,
                             message.frequency_hz);
@@ -56,13 +63,8 @@ bool AppCan_QueueReports(AppCanContext *context, HandReportType type)
             continue;
         /* Finish the original reporting pass even if a queue push fails. */
         if (type == REPORT_FINGER) {
-            CAN_Frame frame = AppCan_EncodeFinger(i, Hand_GetFingerState(context->model, i));
-            if (context->status) {
-                frame.data[5] = (uint8_t)context->status->warningFlags;
-                frame.data[6] = (uint8_t)(context->status->warningFlags >> 8);
-                frame.data[7] = (uint8_t)context->status->state;
-            }
-            ok &= enqueue(context, frame);
+            HandFingerState finger = Hand_GetFingerState(context->model, i);
+            ok &= enqueue(context, AppCan_EncodeFinger(i, finger, report_status(context)));
         } else if (type == REPORT_JOINT) {
             unsigned count = Hand_JointCount(context->model, i);
             for (uint8_t j = 0; j < count; ++j)

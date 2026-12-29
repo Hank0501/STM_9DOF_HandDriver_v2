@@ -74,6 +74,8 @@
 | B5 | DXL 詳細碼，0 無、7 RX Timeout、8 UART、10 DMA 停收、13 CRC、19 Alert、20 Deadline、21 Recovery、23 Limit。數值見 [HandDetailCode](../My_Hand/hand_status.h)，轉換見 [detail_code](../My_Hand/hand_fault.c) |
 | B6～7 | 停機結果。bit 0～8 對應各軸已讀回 Torque Off，bit 9 已嘗試零電流，bit 10 零命令傳輸完成，bit 11 九軸已讀回零目標，bit 12 已轉入關扭矩備援 |
 
+當 B1～2 為 `0x0402`（手指控制失敗），[AppCan_EncodeStatus](../My_App/app_can_codec.c) 會沿用 B5 = 2。此時 `status.dxlDetail` 為 `HAND_DETAIL_NONE`，請查 `faultFingerIndex` 和 `fingerResult` 區分模式無效與力投影失敗。若尚未綁定整手狀態，ID 101 的 B0 和 ID 102 的 B7 都回報初始化中（4）。
+
 ID 102 的 B5～6 及 B7 另帶整手警告與狀態，保留 B0～4 和 ID 103。ID 15 的 B0 bit 7 僅清整手警告，bit 0～2 沿用逐指行為。停機時 ID 15 無效。一般 TX 佇列滿會丟棄當筆並告警，持續 100 ms 無法將待送幀交給 Mailbox 則停機。一般控制僅接受標準資料框並檢查最小 DLC。
 
 | Error（十六進位） | 原因 |

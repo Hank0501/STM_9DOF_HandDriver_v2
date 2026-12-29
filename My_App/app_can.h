@@ -12,8 +12,8 @@ typedef struct {
     HandStatus *status;
 } AppCanContext;
 
-void AppCan_Init(AppCanContext *context, HandModel *model, CAN_Queue *tx_queue,
-                 FingerReportControl reports[FINGER_NUM]);
+void AppCan_Init(AppCanContext *context, HandModel *model, HandStatus *status,
+                 CAN_Queue *tx_queue, FingerReportControl reports[FINGER_NUM]);
 /* False means that at least one outgoing frame could not be queued. */
 bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame);
 bool AppCan_QueueReports(AppCanContext *context, HandReportType type);

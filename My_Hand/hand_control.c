@@ -147,8 +147,9 @@ void Hand_Compute(HandControlState *h, const HandFeedback *feedback, float *goal
     for (int i = 0; i < FINGER_NUM; ++i)
         updateFingerDynamics(&m->fingers[i]->finger);
     for (int i = 0; i < FINGER_NUM; ++i) {
-        if (Finger_UpdateControl(m->fingers[i]) != FINGER_OK) {
-            Hand_Fail(h, HAND_FAULT_COMPUTE, DXL_ERR_INVALID_PARAM);
+        FingerResult result = Finger_UpdateControl(m->fingers[i]);
+        if (result != FINGER_OK) {
+            Hand_FailFingerControl(h, (uint8_t)i, result);
             return;
         }
     }

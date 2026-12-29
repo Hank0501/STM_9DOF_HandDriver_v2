@@ -13,7 +13,6 @@ extern HandControlState hand_control;
 extern AppCanContext app_can;
 extern CAN_Queue can_tx_queue;
 extern FingerReportControl finger_report[FINGER_NUM];
-extern uint16_t hand_error_code;
 static uint32_t scheduledUs;
 static unsigned stage, sent;
 static bool injectTick, rejectTx, button, mailboxBusy;
@@ -147,6 +146,7 @@ int main(void)
     missing = 4;
     mailboxBusy = true;
 #endif
+    CHECK(hand_control.status.state == HAND_STATE_INITIALIZING);
     App_Init();
     if (bootFault) {
         CHECK(stage == 7 && !f.orderingFault && diagnosticStarted && !sent);
@@ -163,7 +163,9 @@ int main(void)
         return 0;
     }
     CHECK(stage == 6 && !f.orderingFault && !standardReads && !settingWrites);
-    CHECK(hand_error_code == 0 && enabled_mask() == 511);
+    CHECK(hand_control.status.state == HAND_STATE_RUNNING && enabled_mask() == 511);
+    CHECK(hand_control.status.errorCode == HAND_ERROR_NONE && !hand_control.status.warningFlags);
+    CHECK(app_can.status == &hand_control.status);
     CHECK(hand_control.model == &hand_model_08 && app_can.model == hand_control.model);
     CHECK(app_can.tx_queue == &can_tx_queue && app_can.reports == finger_report);
     CAN_Frame ping = {CANID_PING_REQ, 8, {0}};
@@ -284,7 +286,8 @@ int main(void)
     button = true;
     App_Poll();
     CHECK(finger_report[0].finger_state.tick_count == 0);
-    CHECK(sent == 6 && lastId == CANID_FINGER_STATE_RESP && hand_error_code == 1);
+    CHECK(sent == 6 && lastId == CANID_FINGER_STATE_RESP);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_BUTTON);
     CHECK(!stops && enabled_mask() == 511);
     CHECK(lastFrame.data[5] == HAND_WARN_BUTTON && !lastFrame.data[7]);
     CAN_Frame clear = {CANID_CLEAR_WARNING, 1, {CAN_CLEAR_HAND_WARNING}};
@@ -300,7 +303,8 @@ int main(void)
     rejectTx = true;
     CHECK(App_OnCanRx(&ping));
     App_Poll();
-    CHECK(sent == 8 && !stops && hand_error_code == 3);
+    CHECK(sent == 8 && !stops && hand_control.fault == HAND_FAULT_CAN_TX);
+    CHECK(!hand_control.status.warningFlags && !dxl_u16(lastFrame.data+3) && !lastFrame.data[5]);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_CAN_TX && dxl_u16(lastFrame.data+6) == 0x0e00);
     CHECK(stage == 7 && hand_control.status.state == HAND_STATE_HALTED && enabled_mask() == 511);

@@ -83,7 +83,15 @@ static int check_empty(void)
 static int check_report_controls(void)
 {
     CAN_Frame tx;
-    AppCan_Init(&app_can, &hand_model_08, &tx_queue, finger_report);
+    AppCan_Init(&app_can, &hand_model_08, NULL, &tx_queue, finger_report);
+    SEND(0, 0);
+    CHECK(pop(&tx) && tx.id == 101 && tx.data[0] == 4);
+    SEND(12, 1, 100);
+    for (int i = 0; i < 20; ++i) report_tick();
+    report();
+    CHECK(pop(&tx) && tx.id == 102 && tx.data[7] == 4);
+
+    AppCan_Init(&app_can, &hand_model_08, &hand_control.status, &tx_queue, finger_report);
     CHECK(!finger_report[2].finger_state.enabled);
     SEND(12, 1, 10);  /* Thumb state at 10 Hz. */
     SEND(13, 2, 20);  /* Index joints at 20 Hz. */
@@ -136,19 +144,21 @@ static int check_report_controls(void)
 
 static int check_unit_bytes(void)
 {
+    const HandStatus status = {.state = HAND_STATE_DEGRADED, .warningFlags = 0x8021};
     /* All 256 encoded levels must round-trip, including the upper half. */
     for (unsigned n = 0; n <= UINT8_MAX; ++n) {
         float value = n * CAN_UNIT_BYTE_RESOLUTION;
-        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = value});
+        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = value}, status);
         CAN_Frame j = AppCan_EncodeJoint(1, 2, (HandJointState){.progress = value, .stall = 1.0f - value});
         CHECK(f.id == 102 && f.dlc == 8 && f.data[3] == n);
+        CHECK(f.data[5] == 0x21 && f.data[6] == 0x80 && f.data[7] == 1);
         CHECK(j.id == 103 && j.dlc == 8 && j.data[2] == n && j.data[5] == UINT8_MAX - n);
     }
 
     const float values[] = {-0.1f, 0.0f, 0.1f, 0.5f, 0.8f, 0.9f, 1.0f, 1.1f};
     const uint8_t bytes[] = {0, 0, 26, 128, 204, 230, 255, 255};
     for (size_t i = 0; i < sizeof bytes; ++i) {
-        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = values[i]});
+        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = values[i]}, status);
         CAN_Frame j = AppCan_EncodeJoint(1, 2, (HandJointState){
             .progress = values[i], .stall = values[i], .warnings = 0x80ff});
         CHECK(f.data[3] == bytes[i] && j.data[2] == bytes[i] && j.data[5] == bytes[i]);

@@ -206,6 +206,26 @@ int main(void)
     CHECK(cycle() == HAND_STEP_SKIPPED);
     DXL_OnUartError(&f.bus, 8u);
     CHECK(cycle() == HAND_STEP_FATAL && hand.result == DXL_ERR_UART && writes == 1);
+
+    CHECK(start(true));
+    hand.model->fingers[1]->controller.control_mode = 99;
+    CHECK(cycle() == HAND_STEP_FATAL && writes == 1 && hand.fault == HAND_FAULT_COMPUTE);
+    CHECK(hand.faultFingerIndex == 1 && hand.fingerResult == FINGER_INVALID_MODE);
+    CHECK(hand.result == DXL_OK && hand.status.dxlDetail == HAND_DETAIL_NONE);
+    CHECK(hand.status.errorCode == HAND_ERROR_CONTROL_INVALID && hand.status.state == HAND_STATE_STOPPING);
+    CAN_Frame event = AppCan_EncodeStatus(hand.status, true);
+    CHECK(event.data[1] == 2 && event.data[2] == 4 && event.data[5] == 2);
+    Hand_Fail(&hand, HAND_FAULT_READ, DXL_ERR_CRC);
+    Hand_FailFingerControl(&hand, 0, FINGER_PROJECTION_FAILED);
+    CHECK(hand.fault == HAND_FAULT_COMPUTE && hand.result == DXL_OK);
+    CHECK(hand.faultFingerIndex == 1 && hand.fingerResult == FINGER_INVALID_MODE);
+
+    CHECK(start(true));
+    hand.model->fingers[2]->controller.control_mode = FINGER_FORCE_CTRL;
+    hand.model->fingers[2]->finger.sensors.contact_f_num = 0;
+    CHECK(cycle() == HAND_STEP_FATAL && writes == 1 && hand.fault == HAND_FAULT_COMPUTE);
+    CHECK(hand.faultFingerIndex == 2 && hand.fingerResult == FINGER_PROJECTION_FAILED);
+    CHECK(hand.result == DXL_OK && hand.status.errorCode == HAND_ERROR_CONTROL_INVALID);
     return 0;
 #endif
 }

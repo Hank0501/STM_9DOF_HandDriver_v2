@@ -4,15 +4,7 @@
 #include "hand_types.h"
 #include "dxl_types.h"
 #include "hand_policy.h"
-
-/* Stable debugger summary bits. The button alone does not stop control. */
-#define ERR_EXCEPTION_BUTTON_PRESSED 0x01
-#define ERR_CAN_TX_QUEUE_FULL 0x02
-#define ERR_CAN_RX_QUEUE_FULL 0x04
-#define ERR_SERVO_RX_FAIL 0x10
-#define ERR_SERVO_SHUTDOWN 0x20
-#define ERR_CONTROL_DEADLINE 0x40
-#define ERR_CAN_START 0x80
+#include "finger_runtime.h"
 
 typedef enum {
     HAND_FAULT_NONE = 0,
@@ -44,12 +36,13 @@ typedef struct {
 } HandCommHealth;
 
 void Hand_Fail(HandControlState *h, HandFaultSource source, DXL_Result result);
+void Hand_FailFingerControl(HandControlState *h, uint8_t fingerIndex, FingerResult result);
 bool Hand_PollFaults(HandControlState *h);
 void Hand_ObserveRecovery(HandControlState *h);
 bool Hand_RecoverFeedback(HandControlState *h, uint32_t end);
 bool Hand_OnReadError(HandControlState *h, DXL_Result rc, uint32_t now);
 bool Hand_RecordFeedback(HandControlState *h, uint32_t now);
 bool Hand_ModesAllowed(const HandControlState *h);
-void Hand_StopOnFault(HandControlState *h, uint16_t *summary, bool (*quiet)(void));
+void Hand_StopOnFault(HandControlState *h, bool (*quiet)(void));
 
 #endif

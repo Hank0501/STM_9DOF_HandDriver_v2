@@ -22,7 +22,8 @@ static bool initialize(HandFeedback *feedback)
         return false;
     Hand_ApplyFeedback(&hand_model_08, feedback, true);
     Hand_InitControllers(&hand_model_08);
-    AppCan_Init(&app_can, &hand_model_08, &tx_queue, finger_report);
+    hand_control.status.state = HAND_STATE_RUNNING;
+    AppCan_Init(&app_can, &hand_model_08, &hand_control.status, &tx_queue, finger_report);
     CAN_Queue_Init(&tx_queue);
     return true;
 }

@@ -2,18 +2,29 @@
 #include "hand_xm430.h"
 #include "hand_model.h"
 
+_Static_assert((HAND_ALL_AXES & ~HAND_STOP_TORQUE_OFF_MASK) == 0u,
+               "CAN stop flags must have a torque-off bit for each axis");
+
+static bool is_control_stage(HandFaultSource source)
+{
+    return source == HAND_FAULT_SCHEDULE || source == HAND_FAULT_READ ||
+           source == HAND_FAULT_COMPUTE || source == HAND_FAULT_WRITE;
+}
+
 static HandErrorCode error_code(HandFaultSource source, DXL_Result result)
 {
     if (result == DXL_ERR_HW_ALERT) return HAND_ERROR_SERVO_ALERT;
     if (result == DXL_ERR_LIMIT) return HAND_ERROR_CURRENT_LIMIT;
-    if (result == DXL_ERR_DEADLINE && source >= HAND_FAULT_SCHEDULE && source <= HAND_FAULT_WRITE)
+    if (result == DXL_ERR_DEADLINE && is_control_stage(source))
         return HAND_ERROR_CONTROL_DEADLINE;
     switch (source) {
+    case HAND_FAULT_NONE: return HAND_ERROR_NONE;
     case HAND_FAULT_INIT: return HAND_ERROR_SERVO_INIT;
     case HAND_FAULT_CONFIG: return HAND_ERROR_SERVO_CONFIG;
     case HAND_FAULT_ENABLE: return HAND_ERROR_SERVO_ENABLE;
     case HAND_FAULT_SCHEDULE: return HAND_ERROR_CONTROL_DEADLINE;
     case HAND_FAULT_READ: return HAND_ERROR_SERVO_READ;
+    case HAND_FAULT_COMPUTE: return HAND_ERROR_CONTROL_INVALID;
     case HAND_FAULT_WRITE: return HAND_ERROR_SERVO_WRITE;
     case HAND_FAULT_CAN_RX: return HAND_ERROR_CAN_RX;
     case HAND_FAULT_CAN_TX: return HAND_ERROR_CAN_TX;
@@ -56,10 +67,11 @@ static HandDetailCode detail_code(DXL_Result result)
 }
 
 /* Only the foreground commits a fault. Preserve its diagnostics across stop I/O. */
-static void latch(HandControlState *h, HandFaultSource source, DXL_Result result, HandErrorCode code)
+static bool latch(HandControlState *h, HandFaultSource source,
+                  DXL_Result result, HandErrorCode code)
 {
-    if (h->fault != HAND_FAULT_NONE)
-        return;
+    if (source == HAND_FAULT_NONE || h->fault != HAND_FAULT_NONE)
+        return false;
     h->fault = source;
     h->result = result;
     h->status.errorCode = code;
@@ -67,11 +79,20 @@ static void latch(HandControlState *h, HandFaultSource source, DXL_Result result
     h->status.dxlDetail = detail_code(result);
     DXL_GetLastDiag(h->bus, &h->faultDiag);
     h->faultDiag.uartError |= DXL_GetBusState(h->bus).uartError;
+    return true;
 }
 
 void Hand_Fail(HandControlState *h, HandFaultSource source, DXL_Result result)
 {
     latch(h, source, result, error_code(source, result));
+}
+
+void Hand_FailFingerControl(HandControlState *h, uint8_t fingerIndex, FingerResult result)
+{
+    if (result != FINGER_OK && latch(h, HAND_FAULT_COMPUTE, DXL_OK, HAND_ERROR_CONTROL_INVALID)) {
+        h->faultFingerIndex = fingerIndex;
+        h->fingerResult = result;
+    }
 }
 
 bool Hand_ModesAllowed(const HandControlState *h)
@@ -215,23 +236,10 @@ bool Hand_PollFaults(HandControlState *h)
     return h->fault != HAND_FAULT_NONE;
 }
 
-void Hand_StopOnFault(HandControlState *h, uint16_t *summary, bool (*quiet)(void))
+void Hand_StopOnFault(HandControlState *h, bool (*quiet)(void))
 {
     if (h->fault == HAND_FAULT_NONE)
         Hand_Fail(h, HAND_FAULT_INIT, DXL_ERR_INVALID_PARAM);
-    if (h->fault == HAND_FAULT_CAN_RX || h->fault == HAND_FAULT_CAN_BUS_OFF)
-        *summary |= ERR_CAN_RX_QUEUE_FULL;
-    else if (h->fault == HAND_FAULT_CAN_TX)
-        *summary |= ERR_CAN_TX_QUEUE_FULL;
-    else if (h->fault == HAND_FAULT_CAN_START)
-        *summary |= ERR_CAN_START;
-    else if (h->result == DXL_ERR_HW_ALERT)
-        *summary |= ERR_SERVO_SHUTDOWN;
-    else if (h->result == DXL_ERR_DEADLINE || h->fault == HAND_FAULT_SCHEDULE)
-        *summary |= ERR_CONTROL_DEADLINE;
-    else
-        *summary |= ERR_SERVO_RX_FAIL;
-
     Hand_StopTorque(h, quiet);
     h->status.stopFlags = (h->torqueOffMask & HAND_STOP_TORQUE_OFF_MASK) |
         (h->zeroAttempted ? HAND_STOP_ZERO_ATTEMPTED : 0u) |

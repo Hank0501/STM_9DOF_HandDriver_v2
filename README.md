@@ -51,7 +51,7 @@ main.c
             │    ├─ finger_control.c     位控、力控與觀測器
             │    ├─ My_TrajGen           關節軌跡
             │    └─ My_ForceGen          力與力矩爬升
-            └─ hand_fault.c              首次故障、摘要、停機協調
+            └─ hand_fault.c              首次故障、通訊復原、停機協調
 ```
 
 - **整手狀態**　[app.c](My_App/app.c) 定義 `HandControlState hand_control`，保存交易、期限、診斷及故障。`hand_control.model` 指向 [hand_model_08.c](My_Hand/hand_model_08.c) 的 `hand_model_08`。這個 [HandModel](My_Hand/hand_model.h) 保存三個手指指標、軸表指標與掌部重力。
@@ -131,7 +131,7 @@ main.c
 
 | TX ID | 回報內容 |
 |---|---|
-| 100、101 | 100 為一次故障通知，101 回覆 Ping。B0 狀態、B1～2 Error、B3～4 Warning、B5 DXL 詳細碼、B6～7 停機結果。見[封包與驗證步驟](tests/XM430_faults.md) |
+| 100、101 | 100 為一次故障通知，101 回覆 Ping。B0 狀態、B1～2 Error、B3～4 Warning、B5 詳細碼、B6～7 停機結果。見[封包與驗證步驟](tests/XM430_faults.md) |
 | 102 | B0 手指、B1 模式、B2 所有關節軌跡是否完成、B3 全指關節最大停滯量、B4 關節警告遮罩、B5～6 整手警告、B7 整手狀態 |
 | 103 | B0 手指、B1 關節、B2 軌跡進度、B3～4 有號關節角、B5 停滯量、B6～7 警告碼 |
 | 104、105 | B0 手指，B1～6 三個有號 16 位分量。依序回報感測器平移和旋轉，解析度沿用 5、6 |
@@ -179,21 +179,14 @@ main.c
 
 ## 故障處置及除錯
 
-各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷把接收錯誤寫入 `irqFault` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
+各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷把接收錯誤寫入 `hand_control.pendingIrqFault` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
 
-1. [Hand_Fail](My_Hand/hand_fault.c) 只保存第一次故障的 `hand_control.fault`、`hand_control.result`、`hand_control.faultDiag`。後續讀寫會更新匯流排診斷，請優先查看首次快照。
+1. [hand_fault.c](My_Hand/hand_fault.c) 只鎖定第一個致命故障。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `faultFingerIndex`（從 0 起算）和 `fingerResult`。兩條路徑都保留當時最近一筆交易的 `faultDiag`，後續停機讀寫不會覆寫它。
 2. App 層的私有函式 [halt_on_fault](My_App/app.c) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
 3. 運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `torqueOffMask`。通訊失效可能使兩者都無法完成。
-4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_COMM_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。`hand_error_code` 保留舊版 Watch 摘要，CAN 使用 `hand_control.status`。
+4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_COMM_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 
-| `hand_error_code` 位元 | 意義 |
-|---|---|
-| `0x01` | PA0 按鍵紀錄，單獨出現不觸發停機 |
-| `0x02`、`0x04` | CAN TX 長期阻塞或送出失敗、CAN RX 取件或入列失敗或 Bus-off。一般 TX 佇列滿會丟棄該筆並發出 Warning |
-| `0x10` | 其他故障的共用摘要，包括通訊、設定、運算或寫入失敗，細節看 `hand_control.fault` 及 `hand_control.result` |
-| `0x20` | DXL 硬體 Alert，檢查 `hardwareStatusMask` 及 `hardwareStatus[]` |
-| `0x40` | 漏拍或期限超時 |
-| `0x80` | CAN 設定或啟動失敗 |
+先看 `hand_control.status` 的 `state` 和 `errorCode`，再用 `warningFlags` 確認曾發生的警告，以 `stopFlags` 確認停機處置。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
 
 ### Keil Watch 與變數歸屬
 
@@ -201,7 +194,7 @@ main.c
 
 | 查看內容 | Watch 表達式 |
 |---|---|
-| 首次故障與通訊診斷 | `hand_control.fault`、`hand_control.result`、`hand_control.faultDiag`、`hand_error_code`、`hand_control.status`、`hand_control.comm` |
+| 首次故障與通訊診斷 | `hand_control.fault`、`hand_control.result`、`hand_control.faultDiag`、`hand_control.status`、`hand_control.comm` |
 | 本輪計時與馬達物件 | `hand_control.elapsedUs`、`time_pass`、`myServoList`、`dxl`、`servoBound` |
 | 手型、軸序、重力 | `hand_model_08.fingers`、`hand_model_08.axes[0]`、`hand_model_08.gravity` |
 | 最近一次完整的九軸回授 | `hand_control.feedback`，第一軸資料可看 `hand_control.feedback.axis[0]` |

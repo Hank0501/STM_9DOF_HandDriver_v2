@@ -13,7 +13,10 @@
 #define CAN_TX_STALL_US 100000u
 
 /* App owns these objects. Keep the symbols accessible in the debugger. */
-HandControlState hand_control = {.model = &hand_model_08};
+HandControlState hand_control = {
+  .model = &hand_model_08,
+  .status = {.state = HAND_STATE_INITIALIZING}
+};
 DXL_Device myServoList[HAND_AXIS_COUNT];
 
 CAN_Queue can_rx_queue;
@@ -22,7 +25,6 @@ AppCanContext app_can;
 FingerReportControl finger_report[FINGER_NUM];
 
 float goal_current_list[HAND_AXIS_COUNT];
-uint16_t hand_error_code;
 volatile int time_pass;
 
 static void halt_on_fault(void);
@@ -51,7 +53,6 @@ static void fault_poll(void)
 void App_Init(void)
 {
   DXL_BusConfig busConfig;
-  hand_control.status.state = HAND_STATE_INITIALIZING;
   hand_control.sampleQuiet = Board_SampleBusQuiet;
   hand_control.bus = Board_Init(&busConfig);
   if (!Hand_Attach(&hand_control, &busConfig, myServoList) ||
@@ -62,8 +63,7 @@ void App_Init(void)
 
   Hand_ApplyFeedback(hand_control.model, &hand_control.feedback, true);
   Hand_InitControllers(hand_control.model);
-  AppCan_Init(&app_can, hand_control.model, &can_tx_queue, finger_report);
-  app_can.status = &hand_control.status;
+  AppCan_Init(&app_can, hand_control.model, &hand_control.status, &can_tx_queue, finger_report);
   CAN_Queue_Init(&can_rx_queue);
   CAN_Queue_Init(&can_tx_queue);
   if (!Board_ConfigureCAN()) {
@@ -144,7 +144,6 @@ void App_Poll(void)
   // Retain the existing button status indication (the input is noisy).
   if (!buttonSeen && Board_ButtonPressed()) {
     buttonSeen = true;
-    hand_error_code |= ERR_EXCEPTION_BUTTON_PRESSED;
     hand_control.status.warningFlags |= HAND_WARN_BUTTON;
   }
 
@@ -209,7 +208,7 @@ void App_Poll(void)
 static void halt_on_fault(void)
 {
   Board_StopIO();
-  Hand_StopOnFault(&hand_control, &hand_error_code, Board_BusQuiet);
+  Hand_StopOnFault(&hand_control, Board_BusQuiet);
   if (!canStarted)
     canStarted = Board_StartDiagnosticCAN();
   if (!canStarted) {

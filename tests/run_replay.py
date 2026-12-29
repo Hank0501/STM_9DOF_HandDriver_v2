@@ -70,7 +70,7 @@ def run():
             watch = [
                 'hand_control', 'hand_model_08', 'app_can', 'finger_report', 'myServoList',
                 'can_rx_queue', 'can_tx_queue', 'dxl', 'exc_btn_isPressed', 'servoBound',
-                'thumb_sys', 'index_sys', 'middle_sys', 'goal_current_list', 'hand_error_code',
+                'thumb_sys', 'index_sys', 'middle_sys', 'goal_current_list',
                 'time_pass', 'cur_ang_list', 'cur_vel_list', 'cur_current_list',
                 'hcan1', 'htim2', 'htim6', 'htim7', 'htim13', 'huart6', 'hdma_usart6_rx',
                 'hdma_usart6_tx', 'SystemCoreClock', 'AHBPrescTable', 'APBPrescTable',

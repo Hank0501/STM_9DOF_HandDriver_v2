@@ -163,7 +163,7 @@
         <Ww>
           <count>2</count>
           <WinNumber>1</WinNumber>
-          <ItemText>hand_error_code,0x0A</ItemText>
+          <ItemText>hand_control.status</ItemText>
         </Ww>
         <Ww>
           <count>3</count>
@@ -188,7 +188,7 @@
         <Ww>
           <count>7</count>
           <WinNumber>1</WinNumber>
-          <ItemText>hand_error_code</ItemText>
+          <ItemText>hand_control.fault</ItemText>
         </Ww>
         <Ww>
           <count>8</count>
