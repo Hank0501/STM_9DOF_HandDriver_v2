@@ -31,12 +31,12 @@ void Hand_Tick(HandControlState *h, uint32_t now)
     h->sequence += periods;
 }
 
-static bool on_time(HandControlState *h, HandFault stage, uint32_t deadline)
+static bool on_time(HandControlState *h, HandFaultSource source, uint32_t deadline)
 {
-    if (Hand_CheckFault(h))
+    if (Hand_PollFaults(h))
         return false;
     if (h->sequence != h->consumed || DXL_DeadlineReached(now_us(h), deadline)) {
-        Hand_Fail(h, stage, DXL_ERR_DEADLINE);
+        Hand_Fail(h, source, DXL_ERR_DEADLINE);
         return false;
     }
     return true;
@@ -45,7 +45,7 @@ static bool on_time(HandControlState *h, HandFault stage, uint32_t deadline)
 HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
 {
     uint32_t seq, start;
-    if (Hand_CheckFault(h))
+    if (Hand_PollFaults(h))
         return HAND_STEP_FATAL;
     do {
         seq = h->sequence;
@@ -65,10 +65,10 @@ HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
     uint32_t writeStart = txEnd - HAND_WRITE_US;
     if (due > 1) {
         h->missed += due - 1;
-        Hand_Fail(h, HAND_SCHEDULE, DXL_ERR_DEADLINE);
+        Hand_Fail(h, HAND_FAULT_SCHEDULE, DXL_ERR_DEADLINE);
         return HAND_STEP_FATAL;
     }
-    if (!on_time(h, HAND_SCHEDULE, readEnd))
+    if (!on_time(h, HAND_FAULT_SCHEDULE, readEnd))
         return HAND_STEP_FATAL;
     HandCommHealth *c = &h->comm;
     if (c->pending) {
@@ -95,14 +95,14 @@ HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
     DXL_GetLastDiag(h->bus, &h->readDiag);
     if (rc != DXL_OK)
         return Hand_OnReadError(h, rc, t + h->readUs) ? HAND_STEP_SKIPPED : HAND_STEP_FATAL;
-    if (!on_time(h, HAND_READ, readEnd) || !Hand_RecordFeedback(h, t + h->readUs))
+    if (!on_time(h, HAND_FAULT_READ, readEnd) || !Hand_RecordFeedback(h, t + h->readUs))
         return HAND_STEP_FATAL;
 
     t = now_us(h);
     compute(h, &h->feedback, goals);
     h->computeUs = now_us(h) - t;
     h->elapsedUs = t + h->computeUs - start;
-    if (!on_time(h, HAND_COMPUTE, writeStart))
+    if (!on_time(h, HAND_FAULT_COMPUTE, writeStart))
         return HAND_STEP_FATAL;
 
     t = now_us(h);
@@ -110,19 +110,19 @@ HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
     h->writeUs = now_us(h) - t;
     DXL_GetLastDiag(h->bus, &h->writeDiag);
     if (rc != DXL_OK)
-        Hand_Fail(h, HAND_WRITE, rc);
+        Hand_Fail(h, HAND_FAULT_WRITE, rc);
     h->elapsedUs = now_us(h) - start;
     if (h->elapsedUs > h->maxElapsedUs)
         h->maxElapsedUs = h->elapsedUs;
-    if (!on_time(h, HAND_WRITE, txEnd))
+    if (!on_time(h, HAND_FAULT_WRITE, txEnd))
         return HAND_STEP_FATAL;
     if (c->consecutiveErrors) {
         c->lastRecoverySampleUs = c->sampleUs;
         c->lastRecoveryOutputGapUs = t + h->writeUs - c->lastOutputUs;
         ++c->recoveryCount;
         c->consecutiveErrors = 0;
-        h->status.warnings |= HAND_WARN_DXL_RECOVERED;
-        h->status.state = HAND_RUNNING;
+        h->status.warningFlags |= HAND_WARN_DXL_RECOVERED;
+        h->status.state = HAND_STATE_RUNNING;
     }
     c->lastOutputUs = t + h->writeUs;
     c->previousPeakMa = 0.0f;
@@ -148,7 +148,7 @@ void Hand_Compute(HandControlState *h, const HandFeedback *feedback, float *goal
         updateFingerDynamics(&m->fingers[i]->finger);
     for (int i = 0; i < FINGER_NUM; ++i) {
         if (Finger_UpdateControl(m->fingers[i]) != FINGER_OK) {
-            Hand_Fail(h, HAND_COMPUTE, DXL_ERR_INVALID_PARAM);
+            Hand_Fail(h, HAND_FAULT_COMPUTE, DXL_ERR_INVALID_PARAM);
             return;
         }
     }

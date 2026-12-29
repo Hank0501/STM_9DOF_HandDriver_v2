@@ -104,10 +104,16 @@ static uint8_t unit_byte(float value)
 
 CAN_Frame AppCan_EncodeStatus(HandStatus s, bool event)
 {
-    return (CAN_Frame){event ? CANID_HAND_ERROR_RESP : CANID_PING_RESP, 8,
-        {s.state, (uint8_t)s.error, (uint8_t)(s.error >> 8),
-         (uint8_t)s.warnings, (uint8_t)(s.warnings >> 8), s.detail,
-         (uint8_t)s.stopStatus, (uint8_t)(s.stopStatus >> 8)}};
+    CAN_Frame frame = {event ? CANID_HAND_ERROR_RESP : CANID_PING_RESP, 8, {0}};
+    frame.data[0] = (uint8_t)s.state;
+    frame.data[1] = (uint8_t)s.errorCode;
+    frame.data[2] = (uint8_t)(s.errorCode >> 8);
+    frame.data[3] = (uint8_t)s.warningFlags;
+    frame.data[4] = (uint8_t)(s.warningFlags >> 8);
+    frame.data[5] = (uint8_t)s.dxlDetail;
+    frame.data[6] = (uint8_t)s.stopFlags;
+    frame.data[7] = (uint8_t)(s.stopFlags >> 8);
+    return frame;
 }
 
 CAN_Frame AppCan_EncodeFinger(uint8_t finger, HandFingerState s)

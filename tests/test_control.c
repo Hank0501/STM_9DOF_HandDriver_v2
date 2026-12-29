@@ -43,7 +43,7 @@ static void compute(HandControlState *h, const HandFeedback *feedback, float *ou
     if (interruptCompute)
         Hand_Tick(&hand, hand.scheduledUs + HAND_PERIOD_US);
     if (canFault)
-        hand.irqFault = HAND_CAN_RX;
+        hand.pendingIrqFault = HAND_FAULT_CAN_RX;
 }
 
 static bool setup(void)
@@ -93,61 +93,61 @@ int main(void)
     delay[5] = 250;
     CHECK(Hand_Prepare(&hand, true) && settingWrites == 2 && hand.readMode == DXL_SYNC_READ);
     CHECK(Hand_Enable(&hand) && hand.torqueOnMask == 0x1ff);
-    CHECK(Hand_FirstFrame(&hand) && !f.orderingFault);
+    CHECK(Hand_ReadInitialFeedback(&hand) && !f.orderingFault);
     readDone = false;
     hand.scheduledUs = UINT32_MAX - 750;
     hand.sequence = hand.consumed = UINT32_MAX;
     CHECK(cycle(1) && hand.completed == 1 && computes == 1 && writes == 1);
     CHECK(hand.readDiag.receivedMask == 511 && hand.writeDiag.txBytes == 41);
-    CHECK(Hand_Step(&hand, goals, compute) == HAND_STEP_IDLE && writes == 1 && hand.fault == HAND_OK);
+    CHECK(Hand_Step(&hand, goals, compute) == HAND_STEP_IDLE && writes == 1 && hand.fault == HAND_FAULT_NONE);
     corrupt = true;
-    CHECK(!cycle(1) && hand.fault == HAND_READ && hand.result == DXL_ERR_CRC);
+    CHECK(!cycle(1) && hand.fault == HAND_FAULT_READ && hand.result == DXL_ERR_CRC);
     CHECK(hand.faultDiag.receivedMask == 255 && computes == 1 && writes == 1);
     CHECK(stop() == 0x11);
     CHECK(quietCalls == 1 && hand.zeroCurrentSent && hand.zeroCurrentMask == 511);
-    CHECK(hand.status.error == HAND_ERROR_SERVO_READ && hand.status.detail == 13);
-    CHECK(hand.status.stopStatus == 0x0e00 && !hand.torqueOffMask && !goalRaw[1] && torque[1]);
-    Hand_Fail(&hand, HAND_CAN_TX, DXL_OK);
-    CHECK(hand.fault == HAND_READ && hand.result == DXL_ERR_CRC);
+    CHECK(hand.status.errorCode == HAND_ERROR_SERVO_READ && hand.status.dxlDetail == HAND_DETAIL_DXL_CRC);
+    CHECK(hand.status.stopFlags == 0x0e00 && !hand.torqueOffMask && !goalRaw[1] && torque[1]);
+    Hand_Fail(&hand, HAND_FAULT_CAN_TX, DXL_OK);
+    CHECK(hand.fault == HAND_FAULT_READ && hand.result == DXL_ERR_CRC);
     CHECK(hand.faultDiag.result == DXL_ERR_CRC && !f.orderingFault);
     CHECK(stop() == 0x11);
     CHECK(!cycle(1) && !stops && zeroWrites == 1 && computes == 1 && !Hand_Enable(&hand));
 
     CHECK(setup() && Hand_Prepare(&hand, false));
     rejectEnable = 4;
-    CHECK(!Hand_Enable(&hand) && hand.torqueOnMask == 7 && hand.fault == HAND_ENABLE);
+    CHECK(!Hand_Enable(&hand) && hand.torqueOnMask == 7 && hand.fault == HAND_FAULT_ENABLE);
     CHECK(stop() == 0x11);
     CHECK(hand.torqueOffMask == 511 && stops == 1);
 
     CHECK(setup());
     drive = 8;
-    CHECK(!Hand_Prepare(&hand, true) && hand.fault == HAND_CONFIG && !settingWrites);
+    CHECK(!Hand_Prepare(&hand, true) && hand.fault == HAND_FAULT_CONFIG && !settingWrites);
     CHECK(setup() && Hand_Prepare(&hand, true));
     CHECK(!cycle(2) && hand.missed == 1 && !computes && !writes);
     CHECK(stop() == 0x41 && hand.torqueOffMask == 511 && !f.orderingFault);
     CHECK(setup() && Hand_Prepare(&hand, true));
     slowCompute = HAND_PERIOD_US - HAND_WRITE_US - HAND_GUARD_US;
-    CHECK(!cycle(1) && hand.fault == HAND_COMPUTE && !writes);
+    CHECK(!cycle(1) && hand.fault == HAND_FAULT_COMPUTE && !writes);
     CHECK(setup() && Hand_Prepare(&hand, true));
     interruptCompute = true;
     CHECK(!cycle(1) && hand.result == DXL_ERR_DEADLINE && !writes);
     CHECK(setup() && Hand_Prepare(&hand, true));
     canFault = true;
-    CHECK(!cycle(1) && hand.fault == HAND_CAN_RX && !writes);
+    CHECK(!cycle(1) && hand.fault == HAND_FAULT_CAN_RX && !writes);
     CHECK(stop() == 0x05 && hand.stopSent && hand.torqueOffMask == 511);
     CHECK(setup() && Hand_Prepare(&hand, true));
-    Hand_Fail(&hand, HAND_CAN_TX, DXL_OK);
+    Hand_Fail(&hand, HAND_FAULT_CAN_TX, DXL_OK);
     CHECK(stop() == 0x03 && hand.stopSent && hand.torqueOffMask == 511);
     CHECK(setup() && Hand_Prepare(&hand, true));
-    Hand_Fail(&hand, HAND_CAN_START, DXL_OK);
+    Hand_Fail(&hand, HAND_FAULT_CAN_START, DXL_OK);
     CHECK(stop() == 0x81 && hand.stopSent && hand.torqueOffMask == 511);
     CHECK(setup() && Hand_Prepare(&hand, true));
     DXL_OnUartError(&f.bus, 8);
-    CHECK(Hand_CheckFault(&hand) && hand.result == DXL_ERR_UART && hand.faultDiag.uartError == 8);
+    CHECK(Hand_PollFaults(&hand) && hand.result == DXL_ERR_UART && hand.faultDiag.uartError == 8);
     CHECK(stop() == 0x11 && hand.stopSent && hand.torqueOffMask == 511);
     CHECK(setup() && Hand_Prepare(&hand, true));
     badGoal = true;
-    CHECK(!cycle(1) && hand.fault == HAND_WRITE && hand.result == DXL_ERR_LIMIT && !writes);
+    CHECK(!cycle(1) && hand.fault == HAND_FAULT_WRITE && hand.result == DXL_ERR_LIMIT && !writes);
     CHECK(stop() == 0x11 && hand.stopSent && hand.torqueOffMask == 511);
     CHECK(setup() && Hand_Prepare(&hand, true));
     corrupt = busyWire = true;
@@ -165,7 +165,7 @@ int main(void)
     CHECK(setup());
     oldFirmware = 0;
     CHECK(Hand_Prepare(&hand, true) && hand.readMode == DXL_FAST_SYNC_READ);
-    CHECK(Hand_Enable(&hand) && Hand_FirstFrame(&hand) && cycle(1));
+    CHECK(Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand) && cycle(1));
     CHECK(!standardReads && fastReads == 4 && hand.readDiag.rxBytes == 134);
     CHECK(hand.feedback.axis[0].position_deg == 180.0f && hand.feedback.axis[8].rawCurrent == 9);
     CHECK(hand.feedback.axis[0].current_mA == XM430_MA_PER_UNIT && !f.orderingFault);
@@ -176,36 +176,36 @@ int main(void)
     CHECK(stop() == 0x11);
     CHECK(hand.zeroCurrentMask == 511 && !stops && !f.orderingFault);
 
-    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_FirstFrame(&hand));
+    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand));
     ignoreGroupZero = 7;
     goalRaw[7] = 123;
-    Hand_Fail(&hand, HAND_CAN_RX, DXL_OK);
+    Hand_Fail(&hand, HAND_FAULT_CAN_RX, DXL_OK);
     CHECK(stop() == 5 && zeroRetries == 1 && !stops && hand.zeroCurrentMask == 511);
     CHECK(!goalRaw[7] && torque[7] && !f.orderingFault);
 
-    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_FirstFrame(&hand));
+    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand));
     ignoreZero = 7;
     goalRaw[7] = 123;
-    Hand_Fail(&hand, HAND_CAN_TX, DXL_OK);
+    Hand_Fail(&hand, HAND_FAULT_CAN_TX, DXL_OK);
     CHECK(stop() == 3 && zeroRetries == 1 && stops == 1 && hand.fallbackUsed);
     CHECK(hand.zeroCurrentMask == 63 && hand.torqueOffMask == 511 && !f.orderingFault);
-    CHECK(hand.status.error == HAND_ERROR_CAN_TX && hand.status.stopStatus == 0x17ff);
+    CHECK(hand.status.errorCode == HAND_ERROR_CAN_TX && hand.status.stopFlags == 0x17ff);
 
-    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_FirstFrame(&hand));
+    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand));
     failGoalRead = 2;
-    Hand_Fail(&hand, HAND_COMPUTE, DXL_ERR_INVALID_PARAM);
+    Hand_Fail(&hand, HAND_FAULT_COMPUTE, DXL_ERR_INVALID_PARAM);
     CHECK(stop() == 0x11 && hand.fallbackUsed && hand.torqueOffMask == 511 && quietCalls == 1);
-    CHECK(hand.zeroCurrentMask == 1 && hand.status.error == HAND_ERROR_CONTROL_INVALID);
+    CHECK(hand.zeroCurrentMask == 1 && hand.status.errorCode == HAND_ERROR_CONTROL_INVALID);
 
-    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_FirstFrame(&hand));
+    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand));
     axes[2].currentLimitKnown = false;
-    Hand_Fail(&hand, HAND_WRITE, DXL_ERR_LIMIT);
+    Hand_Fail(&hand, HAND_FAULT_WRITE, DXL_ERR_LIMIT);
     CHECK(stop() == 0x11 && !zeroWrites && hand.fallbackUsed && hand.torqueOffMask == 511);
-    CHECK(hand.zeroWriteResult == DXL_ERR_LIMIT && hand.status.error == HAND_ERROR_CURRENT_LIMIT);
+    CHECK(hand.zeroWriteResult == DXL_ERR_LIMIT && hand.status.errorCode == HAND_ERROR_CURRENT_LIMIT);
 
-    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_FirstFrame(&hand));
+    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand));
     alert = 7;
-    CHECK(!cycle(1) && hand.status.error == HAND_ERROR_SERVO_ALERT);
+    CHECK(!cycle(1) && hand.status.errorCode == HAND_ERROR_SERVO_ALERT);
     CHECK(stop() == 0x21 && !zeroWrites && stops == 1 && hand.hardwareStatusMask == 64);
 
     CHECK(setup());
@@ -214,14 +214,14 @@ int main(void)
     CHECK(setup());
     torque[3] = 1;
     goalRaw[3] = 4;
-    CHECK(!Hand_Prepare(&hand, true) && hand.fault == HAND_CONFIG && goalRaw[3] == 4);
+    CHECK(!Hand_Prepare(&hand, true) && hand.fault == HAND_FAULT_CONFIG && goalRaw[3] == 4);
     CHECK(stop() == 0x11 && !torque[3] && !zeroWrites);
 
     CHECK(setup());
     oldFirmware = 0;
     corrupt = true;
     mode[2] = 3;
-    CHECK(!Hand_Prepare(&hand, true) && hand.fault == HAND_INIT && hand.result == DXL_ERR_CRC);
+    CHECK(!Hand_Prepare(&hand, true) && hand.fault == HAND_FAULT_INIT && hand.result == DXL_ERR_CRC);
     CHECK(fastReads == 1 && !standardReads && !settingWrites && !writes);
 
     CHECK(setup());

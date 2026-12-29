@@ -23,7 +23,7 @@ bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
     if (frame->dlc > 8 || frame->dlc < minDlc[frame->id] ||
         (frame->id == CANID_PING_REQ && frame->dlc != 0 && frame->dlc != 8)) {
         if (context->status)
-            context->status->warnings |= HAND_WARN_CAN_INVALID;
+            context->status->warningFlags |= HAND_WARN_CAN_INVALID;
         return true;
     }
     AppCanMessage message;
@@ -38,7 +38,7 @@ bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
     case CAN_COMMAND:
         if (message.command.kind == HAND_CLEAR_WARNING && context->status &&
             (message.command.mask & CAN_CLEAR_HAND_WARNING))
-            context->status->warnings = 0;
+            context->status->warningFlags = 0;
         Hand_ApplyCommand(context->model, &message.command);
         break;
     case CAN_IGNORE:
@@ -58,9 +58,9 @@ bool AppCan_QueueReports(AppCanContext *context, HandReportType type)
         if (type == REPORT_FINGER) {
             CAN_Frame frame = AppCan_EncodeFinger(i, Hand_GetFingerState(context->model, i));
             if (context->status) {
-                frame.data[5] = (uint8_t)context->status->warnings;
-                frame.data[6] = (uint8_t)(context->status->warnings >> 8);
-                frame.data[7] = context->status->state;
+                frame.data[5] = (uint8_t)context->status->warningFlags;
+                frame.data[6] = (uint8_t)(context->status->warningFlags >> 8);
+                frame.data[7] = (uint8_t)context->status->state;
             }
             ok &= enqueue(context, frame);
         } else if (type == REPORT_JOINT) {

@@ -71,7 +71,7 @@
 | B0 | 0 正常、1 等待恢復、2 處理停機、3 已鎖定、4 初始化。過渡期間未必能即時回覆 |
 | B1～2 | 首次 Error，0 代表無致命錯誤 |
 | B3～4 | 整手 Warning。0x01 CRC、0x02 RX Timeout、0x04 封包格式、0x08 已恢復、0x10 TX 佇列丟包、0x20 無效 DLC、0x40 按鍵 |
-| B5 | DXL 詳細碼，0 無、7 RX Timeout、8 UART、10 DMA 停收、13 CRC、19 Alert、20 Deadline、21 Recovery、23 Limit。完整對照見 [detail_code](../My_Hand/hand_fault.c) |
+| B5 | DXL 詳細碼，0 無、7 RX Timeout、8 UART、10 DMA 停收、13 CRC、19 Alert、20 Deadline、21 Recovery、23 Limit。數值見 [HandDetailCode](../My_Hand/hand_status.h)，轉換見 [detail_code](../My_Hand/hand_fault.c) |
 | B6～7 | 停機結果。bit 0～8 對應各軸已讀回 Torque Off，bit 9 已嘗試零電流，bit 10 零命令傳輸完成，bit 11 九軸已讀回零目標，bit 12 已轉入關扭矩備援 |
 
 ID 102 的 B5～6 及 B7 另帶整手警告與狀態，保留 B0～4 和 ID 103。ID 15 的 B0 bit 7 僅清整手警告，bit 0～2 沿用逐指行為。停機時 ID 15 無效。一般 TX 佇列滿會丟棄當筆並告警，持續 100 ms 無法將待送幀交給 Mailbox 則停機。一般控制僅接受標準資料框並檢查最小 DLC。

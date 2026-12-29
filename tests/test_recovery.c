@@ -51,7 +51,7 @@ static bool start(bool fast)
     alert = corruptAxis = 0;
     writes = computes = samples = 0;
     if (!Hand_Attach(&hand, &cfg, devices) || !Hand_Prepare(&hand, fast) ||
-        !Hand_Enable(&hand) || !Hand_FirstFrame(&hand))
+        !Hand_Enable(&hand) || !Hand_ReadInitialFeedback(&hand))
         return false;
     Hand_ApplyFeedback(hand.model, &hand.feedback, true);
     Hand_InitControllers(hand.model);
@@ -80,20 +80,20 @@ int main(void)
     CHECK(cycle() == HAND_STEP_OK && hand.comm.recoveryCount == 1);
     CHECK(hand.comm.previousPeakMa == 501.0f && !hand.comm.previousAllowed);
     corrupt = true;
-    CHECK(cycle() == HAND_STEP_FATAL && hand.status.error == HAND_ERROR_SERVO_READ);
+    CHECK(cycle() == HAND_STEP_FATAL && hand.status.errorCode == HAND_ERROR_SERVO_READ);
     CHECK(writes == 3 && computes == 3 && !hand.comm.pending && !f.orderingFault);
 
     extraCurrent = 0;
     CHECK(start(true));
     noReply = true;
     CHECK(cycle() == HAND_STEP_FATAL && hand.readDiag.result == DXL_ERR_RX_TIMEOUT);
-    CHECK(hand.status.error == HAND_ERROR_SERVO_READ && writes == 1 && !hand.comm.pending);
+    CHECK(hand.status.errorCode == HAND_ERROR_SERVO_READ && writes == 1 && !hand.comm.pending);
     return 0;
 #else
     CHECK(start(true));
     uint32_t firstFeedbackUs = hand.comm.lastValidFeedbackUs;
     corrupt = true;
-    CHECK(cycle() == HAND_STEP_SKIPPED && hand.status.state == HAND_DEGRADED);
+    CHECK(cycle() == HAND_STEP_SKIPPED && hand.status.state == HAND_STATE_DEGRADED);
     CHECK(writes == 1 && computes == 1 && samples && hand.comm.pending);
     CHECK(hand.comm.lastErrorDiag.result == DXL_ERR_CRC && hand.comm.lastErrorDiag.rxBytes == 134);
     CHECK(hand.comm.consecutiveErrors == 1 && hand.comm.windowErrors == 1);
@@ -117,18 +117,18 @@ int main(void)
     CHECK(fabsf(s->finger.cur_q_dot_raw[0] - 0.001f / (dt * 1e-6f)) < 0.001f);
     CHECK(s->controller.est_z3[0] == 0.0f);
     CHECK(hand.comm.recoveryCount == 1 && !hand.comm.consecutiveErrors && hand.comm.windowErrors == 1);
-    CHECK(hand.status.state == HAND_RUNNING && writes == 2 && computes == 2 && !f.orderingFault);
-    CHECK(hand.status.warnings == (HAND_WARN_DXL_CRC | HAND_WARN_DXL_RECOVERED));
+    CHECK(hand.status.state == HAND_STATE_RUNNING && writes == 2 && computes == 2 && !f.orderingFault);
+    CHECK(hand.status.warningFlags == (HAND_WARN_DXL_CRC | HAND_WARN_DXL_RECOVERED));
 
     AppCanContext app = {.model = hand.model, .status = &hand.status};
     CAN_Frame clear = {CANID_CLEAR_WARNING, 1, {CAN_CLEAR_HAND_WARNING}};
-    CHECK(AppCan_ProcessFrame(&app, &clear) && !hand.status.warnings);
+    CHECK(AppCan_ProcessFrame(&app, &clear) && !hand.status.warningFlags);
     CHECK(hand.comm.windowErrors == 1 && hand.comm.totalErrors == 1);
     for (int i = 2; i <= 5; ++i) {
         corrupt = true;
         HandStepResult step = cycle();
         if (i == 5) {
-            CHECK(step == HAND_STEP_FATAL && hand.status.error == HAND_ERROR_COMM_FREQUENT);
+            CHECK(step == HAND_STEP_FATAL && hand.status.errorCode == HAND_ERROR_COMM_FREQUENT);
             break;
         }
         CHECK(step == HAND_STEP_SKIPPED);
@@ -136,13 +136,13 @@ int main(void)
         CHECK(cycle() == HAND_STEP_OK);
     }
     CHECK(hand.comm.totalErrors == 5 && hand.comm.windowErrors == 5 && hand.comm.crcErrors == 5);
-    CHECK(hand.status.detail == 13 && hand.faultDiag.result == DXL_ERR_CRC);
+    CHECK(hand.status.dxlDetail == HAND_DETAIL_DXL_CRC && hand.faultDiag.result == DXL_ERR_CRC);
 
     CHECK(start(false));
     corruptAxis = 3;
     CHECK(cycle() == HAND_STEP_SKIPPED && hand.readDiag.receivedMask == 3);
     CHECK(AppCan_ProcessFrame(&app, &clear) && hand.comm.consecutiveErrors == 1);
-    CHECK(cycle() == HAND_STEP_FATAL && hand.status.error == HAND_ERROR_COMM_CONSECUTIVE);
+    CHECK(cycle() == HAND_STEP_FATAL && hand.status.errorCode == HAND_ERROR_COMM_CONSECUTIVE);
     CHECK(writes == 1 && computes == 1 && !f.orderingFault);
 
     CHECK(start(true));
@@ -163,7 +163,7 @@ int main(void)
     corrupt = true;
     CHECK(cycle() == HAND_STEP_SKIPPED);
     wireBusy = true;
-    CHECK(cycle() == HAND_STEP_FATAL && hand.status.error == HAND_ERROR_COMM_RECOVERY);
+    CHECK(cycle() == HAND_STEP_FATAL && hand.status.errorCode == HAND_ERROR_COMM_RECOVERY);
     CHECK(computes == 1 && writes == 1 && f.bus.recoveryRequired);
 
     CHECK(start(true));
@@ -171,7 +171,7 @@ int main(void)
     CHECK(cycle() == HAND_STEP_SKIPPED);
     f.now = hand.comm.lastValidFeedbackUs + HAND_COMM_MAX_STALE_US;
     Hand_ObserveRecovery(&hand);
-    CHECK(hand.status.error == HAND_ERROR_COMM_STALE && hand.status.detail == 13);
+    CHECK(hand.status.errorCode == HAND_ERROR_COMM_STALE && hand.status.dxlDetail == HAND_DETAIL_DXL_CRC);
 
     CHECK(start(true));
     corrupt = true;
@@ -183,11 +183,11 @@ int main(void)
     CHECK(cycle() == HAND_STEP_FATAL && hand.comm.frameErrors == 1 && writes == 1);
     CHECK(start(true));
     alert = 6;
-    CHECK(cycle() == HAND_STEP_FATAL && hand.status.error == HAND_ERROR_SERVO_ALERT);
+    CHECK(cycle() == HAND_STEP_FATAL && hand.status.errorCode == HAND_ERROR_SERVO_ALERT);
     CHECK(start(true));
     hand.model->fingers[1]->controller.control_mode = FINGER_FORCE_CTRL;
     corrupt = true;
-    CHECK(cycle() == HAND_STEP_FATAL && hand.status.error == HAND_ERROR_SERVO_READ);
+    CHECK(cycle() == HAND_STEP_FATAL && hand.status.errorCode == HAND_ERROR_SERVO_READ);
     CHECK(start(true));
     extraCurrent = 4.0f;
     CHECK(cycle() == HAND_STEP_OK && hand.comm.previousAllowed);

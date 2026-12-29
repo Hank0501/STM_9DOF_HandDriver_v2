@@ -2,6 +2,7 @@
 #define APP_CAN_H
 
 #include "app_report.h"
+#include "hand_status.h"
 #include "my_canbus.h"
 
 typedef struct {

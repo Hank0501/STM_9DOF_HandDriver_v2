@@ -24,7 +24,8 @@ STM32F407 透過 CAN 接收手指命令，透過 USART6 操作九顆 XM430。馬
 | 九軸回授分派、角度零點扣除、角速度差分 | [Hand_ApplyFeedback](My_Hand/hand_feedback.c) 依軸表分派，[Finger_UpdateJoint](My_Finger/finger_runtime.c) 更新關節 | `cur_vel_list` 保存馬達 rpm，控制用的 `cur_q_dot` 為差分濾波後的 rad/s |
 | XM430 工作模式、設定驗證、Torque Enable、輸出暫存器 | [hand_xm430.c](My_Hand/hand_xm430.c) | 模式改變時同步檢查命令單位、初始化、限制值與停機讀回 |
 | 控制步驟、運算順序、週期或期限 | [hand_control.c](My_Hand/hand_control.c)、[hand_control.h](My_Hand/hand_control.h) | 同步 TIM6、控制器取樣時間、速度差分及實測最壞耗時 |
-| 錯誤來源、摘要碼、停機條件 | [hand_fault.h](My_Hand/hand_fault.h)、[hand_fault.c](My_Hand/hand_fault.c) | 來源模組回傳值、[容錯參數](My_Hand/hand_policy.h)、[上板驗收](tests/XM430_faults.md)、[halt_on_fault](My_App/app.c) 及 [故障測試](tests/test_control.c) |
+| 整手狀態、錯誤碼、警告與停機旗標 | [hand_status.h](My_Hand/hand_status.h) | [CAN 編碼](My_App/app_can_codec.c)、[診斷封包](tests/XM430_faults.md) |
+| 故障來源與停機條件 | [hand_fault.h](My_Hand/hand_fault.h)、[hand_fault.c](My_Hand/hand_fault.c) | 來源模組回傳值、[容錯參數](My_Hand/hand_policy.h)、[上板驗收](tests/XM430_faults.md)、[halt_on_fault](My_App/app.c) 及 [故障測試](tests/test_control.c) |
 | 板子接線、計時器、UART/DMA、HAL callback | [main.c](Core/Src/main.c)、[CubeMX 專案](Hand_driver_v2.ioc) | [Core/Src](Core/Src) 的周邊初始化與 IRQHandler |
 
 ## 程式入口與資料流
@@ -77,6 +78,8 @@ main.c
 [hand_types.h](My_Hand/hand_types.h) 集中定義 `FINGER_NUM`、`HAND_AXIS_COUNT`，以及 `HandModel`、`HandControlState` 的前置宣告。標頭若只接收這兩種型別的指標，引用 `hand_types.h` 即可。宣告實體、存取成員或取得大小時，需再引用 [hand_model.h](My_Hand/hand_model.h) 或 [hand_control.h](My_Hand/hand_control.h)。
 
 [hand_command.h](My_Hand/hand_command.h) 定義命令與查詢介面，[hand_model.h](My_Hand/hand_model.h) 定義機器手模型，兩者各自引用 `hand_types.h`。[hand_command.c](My_Hand/hand_command.c) 同時引用兩個標頭來操作模型。CAN 指令處理、編解碼與回報計時可以只用 `My_App`、`My_CANBus` 和 `My_Hand` 的標頭編譯。
+
+[hand_status.h](My_Hand/hand_status.h) 集中定義 `HandStatus`。`state`、`errorCode`、`dxlDetail` 各取一個列舉值，`warningFlags` 與 `stopFlags` 可以同時設定多個位元。CAN 依欄位編碼，固定傳送 8 bytes。`HandFaultSource` 供內部判斷故障來源，定義在 [hand_fault.h](My_Hand/hand_fault.h)。
 
 ### 板級介面與中斷
 

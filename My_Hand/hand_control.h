@@ -2,6 +2,7 @@
 #define HAND_CONTROL_H
 
 #include "hand_types.h"
+#include "hand_status.h"
 #include "hand_feedback.h"
 #include "hand_fault.h"
 #include "my_dynamixel.h"
@@ -31,8 +32,8 @@ struct HandControlState {
     HandFeedback feedback;
     uint8_t hardwareStatus[HAND_AXIS_COUNT];
     DXL_Diag readDiag, writeDiag, faultDiag;
-    volatile HandFault irqFault;
-    HandFault fault;
+    volatile HandFaultSource pendingIrqFault;
+    HandFaultSource fault;
     HandStatus status;
     HandCommHealth comm;
     bool (*sampleQuiet)(void);

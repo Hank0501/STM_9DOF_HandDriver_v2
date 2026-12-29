@@ -51,7 +51,7 @@ static void fault_poll(void)
 void App_Init(void)
 {
   DXL_BusConfig busConfig;
-  hand_control.status.state = HAND_INITIALIZING;
+  hand_control.status.state = HAND_STATE_INITIALIZING;
   hand_control.sampleQuiet = Board_SampleBusQuiet;
   hand_control.bus = Board_Init(&busConfig);
   if (!Hand_Attach(&hand_control, &busConfig, myServoList) ||
@@ -67,7 +67,7 @@ void App_Init(void)
   CAN_Queue_Init(&can_rx_queue);
   CAN_Queue_Init(&can_tx_queue);
   if (!Board_ConfigureCAN()) {
-    Hand_Fail(&hand_control, HAND_CAN_START, DXL_OK);
+    Hand_Fail(&hand_control, HAND_FAULT_CAN_START, DXL_OK);
     halt_on_fault();
     return;
   }
@@ -80,7 +80,7 @@ void App_Init(void)
   Board_DelayMs(100);
 
   // Reseed position, observer and velocity history after the startup delays.
-  if (!Hand_FirstFrame(&hand_control)) {
+  if (!Hand_ReadInitialFeedback(&hand_control)) {
     halt_on_fault();
     return;
   }
@@ -89,16 +89,16 @@ void App_Init(void)
   canStarted = Board_StartCAN();
   if (!canStarted)
   {
-    Hand_Fail(&hand_control, HAND_CAN_START, DXL_OK);
+    Hand_Fail(&hand_control, HAND_FAULT_CAN_START, DXL_OK);
     halt_on_fault();
     return;
   }
   if (!Board_StartTimers(HAND_PERIOD_US)) {
-    Hand_Fail(&hand_control, HAND_TIMER, DXL_OK);
+    Hand_Fail(&hand_control, HAND_FAULT_TIMER, DXL_OK);
     halt_on_fault();
     return;
   }
-  hand_control.status.state = HAND_RUNNING;
+  hand_control.status.state = HAND_STATE_RUNNING;
 }
 
 void App_OnControlStart(uint32_t nowUs)
@@ -123,20 +123,20 @@ bool App_OnCanRx(CAN_Frame *frame)
 
 void App_OnCanRxFault(void)
 {
-  hand_control.irqFault = HAND_CAN_RX;
+  hand_control.pendingIrqFault = HAND_FAULT_CAN_RX;
 }
 
 void App_Poll(void)
 {
-  if (hand_control.status.state == HAND_HALTED) {
+  if (hand_control.status.state == HAND_STATE_HALTED) {
     fault_poll();
     return;
   }
   if (Board_CanBusOff())
-    Hand_Fail(&hand_control, HAND_CAN_OFF, DXL_OK);
+    Hand_Fail(&hand_control, HAND_FAULT_CAN_BUS_OFF, DXL_OK);
   if (Board_CanRxOverrun())
-    Hand_Fail(&hand_control, HAND_CAN_RX, DXL_OK);
-  if (Hand_CheckFault(&hand_control)) {
+    Hand_Fail(&hand_control, HAND_FAULT_CAN_RX, DXL_OK);
+  if (Hand_PollFaults(&hand_control)) {
     halt_on_fault();
     return;
   }
@@ -145,7 +145,7 @@ void App_Poll(void)
   if (!buttonSeen && Board_ButtonPressed()) {
     buttonSeen = true;
     hand_error_code |= ERR_EXCEPTION_BUTTON_PRESSED;
-    hand_control.status.warnings |= HAND_WARN_BUTTON;
+    hand_control.status.warningFlags |= HAND_WARN_BUTTON;
   }
 
   if (hand_control.sequence != hand_control.consumed)
@@ -160,7 +160,7 @@ void App_Poll(void)
   if (hand_control.comm.pending) {
     /* Hold commands in the RX queue until fresh feedback is available. */
     Hand_ObserveRecovery(&hand_control);
-    if (Hand_CheckFault(&hand_control))
+    if (Hand_PollFaults(&hand_control))
       halt_on_fault();
     return;
   }
@@ -168,26 +168,26 @@ void App_Poll(void)
   // Service bounded CAN work and yield to a tick between messages.
   CAN_Frame rx_frame;
   for (unsigned n = 0; n < CAN_RX_BUDGET && hand_control.sequence == hand_control.consumed &&
-       !Hand_CheckFault(&hand_control) && CAN_Queue_Pop(&can_rx_queue, &rx_frame); ++n)
+       !Hand_PollFaults(&hand_control) && CAN_Queue_Pop(&can_rx_queue, &rx_frame); ++n)
   {
     if (!AppCan_ProcessFrame(&app_can, &rx_frame))
-      hand_control.status.warnings |= HAND_WARN_CAN_TX_DROP;
+      hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
   }
   for (int report = 0; report < REPORT_COUNT; ++report) {
-    if (hand_control.sequence != hand_control.consumed || Hand_CheckFault(&hand_control))
+    if (hand_control.sequence != hand_control.consumed || Hand_PollFaults(&hand_control))
       return;
     if (!AppCan_QueueReports(&app_can, (HandReportType)report))
-      hand_control.status.warnings |= HAND_WARN_CAN_TX_DROP;
+      hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
   }
 
   for (unsigned n = 0; n < CAN_TX_BUDGET && hand_control.sequence == hand_control.consumed &&
-       !Hand_CheckFault(&hand_control) && Board_CanSend(); ++n)
+       !Hand_PollFaults(&hand_control) && Board_CanSend(); ++n)
   {
     CAN_Frame tx_frame;
     if (!CAN_Queue_Pop(&can_tx_queue, &tx_frame))
       break;
     if (!Board_Send(&tx_frame)) {
-      Hand_Fail(&hand_control, HAND_CAN_TX, DXL_OK);
+      Hand_Fail(&hand_control, HAND_FAULT_CAN_TX, DXL_OK);
       break;
     }
     txWaiting = false;
@@ -197,10 +197,10 @@ void App_Poll(void)
     if (!txWaiting)
       txWaitStart = now;
     else if (now - txWaitStart >= CAN_TX_STALL_US)
-      Hand_Fail(&hand_control, HAND_CAN_TX, DXL_OK);
+      Hand_Fail(&hand_control, HAND_FAULT_CAN_TX, DXL_OK);
     txWaiting = true;
   }
-  if (Hand_CheckFault(&hand_control))
+  if (Hand_PollFaults(&hand_control))
     halt_on_fault();
 }
 

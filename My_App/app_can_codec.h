@@ -2,6 +2,7 @@
 #define APP_CAN_CODEC_H
 
 #include "app_report.h"
+#include "hand_status.h"
 #include "hand_command.h"
 #include "my_canbus.h"
 
