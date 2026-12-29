@@ -33,7 +33,7 @@ static void compute(HandControlState *h, const HandFeedback *frame, float *outpu
     /* Each simulated servo reports its ID as the raw current. */
     for (size_t i = 0; i < HAND_AXIS_COUNT; ++i) {
         const uint8_t id = h->group.members[i]->info.id;
-        if (frame->axis[i].id != id || frame->axis[i].rawCurrent != id)
+        if (frame->axis[i].rawCurrent != id)
             f.orderingFault = true;
     }
     readDone = false;
@@ -167,7 +167,7 @@ int main(void)
     CHECK(Hand_Prepare(&hand, true) && hand.readMode == DXL_FAST_SYNC_READ);
     CHECK(Hand_Enable(&hand) && Hand_FirstFrame(&hand) && cycle(1));
     CHECK(!standardReads && fastReads == 4 && hand.readDiag.rxBytes == 134);
-    CHECK(hand.frame.axis[0].position_deg == 180.0f && hand.frame.axis[8].id == 9);
+    CHECK(hand.frame.axis[0].position_deg == 180.0f && hand.frame.axis[8].rawCurrent == 9);
     CHECK(hand.frame.axis[0].current_mA == XM430_MA_PER_UNIT && !f.orderingFault);
     corrupt = true;
     hand.frame.axis[0].rawPosition = 77;

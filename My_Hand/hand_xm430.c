@@ -187,7 +187,6 @@ DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *
     for (size_t i = 0; i < group->count; ++i) {
         const uint8_t *p = raw + i * HAND_FEEDBACK_BYTES;
         HandAxisFeedback *a = &frame->axis[i];
-        a->id = group->members[i]->info.id;
         a->rawCurrent = DXL_DecodeInt16(p);
         a->rawVelocity = DXL_DecodeInt32(p + 2);
         a->rawPosition = DXL_DecodeInt32(p + 6);

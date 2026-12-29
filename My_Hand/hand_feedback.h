@@ -4,13 +4,13 @@
 #include "hand_types.h"
 
 typedef struct {
-    uint8_t id;
     int16_t rawCurrent;
     int32_t rawVelocity, rawPosition;
     float current_mA, velocity_rpm, position_deg;
 } HandAxisFeedback;
 
 typedef struct {
+    /* DXL group order matches HandModel.axes[]. */
     HandAxisFeedback axis[HAND_AXIS_COUNT];
 } HandFeedback;
 
