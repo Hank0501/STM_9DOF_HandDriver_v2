@@ -28,7 +28,7 @@ struct HandControlState {
     DXL_Bus *bus;
     DXL_Group group;
     DXL_ReadMode readMode;
-    HandFeedback frame;
+    HandFeedback feedback;
     uint8_t hardwareStatus[HAND_AXIS_COUNT];
     DXL_Diag readDiag, writeDiag, faultDiag;
     volatile HandFault irqFault;
@@ -49,13 +49,13 @@ struct HandControlState {
     uint32_t latenessUs, readUs, computeUs, writeUs, elapsedUs, maxElapsedUs;
 };
 
-typedef void (*HandCompute)(HandControlState *h, const HandFeedback *frame, float *goals);
+typedef void (*HandCompute)(HandControlState *h, const HandFeedback *feedback, float *goals);
 
 void Hand_InitControllers(HandModel *model);
 void Hand_Tick(HandControlState *h, uint32_t now);
 typedef enum { HAND_STEP_IDLE, HAND_STEP_OK, HAND_STEP_SKIPPED, HAND_STEP_FATAL } HandStepResult;
 HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute);
-void Hand_Compute(HandControlState *h, const HandFeedback *frame, float *goals);
+void Hand_Compute(HandControlState *h, const HandFeedback *feedback, float *goals);
 
 /* Joint torque in N-mm to actuator current in mA, including position compensation. */
 void Hand_ComputeGoalCurrent(const Finger *finger, FingerController *controller);

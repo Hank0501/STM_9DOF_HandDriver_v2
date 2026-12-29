@@ -14,13 +14,13 @@ static FingerReportControl finger_report[FINGER_NUM];
 static CAN_Queue tx_queue;
 static float goal_current_list[HAND_AXIS_COUNT];
 
-static bool initialize(HandFeedback *frame)
+static bool initialize(HandFeedback *feedback)
 {
     DXL_BusConfig cfg = servo_config();
     currentLimit = 1193;
     if (!Hand_Attach(&hand_control, &cfg, motors) || !Hand_Prepare(&hand_control, true))
         return false;
-    Hand_ApplyFeedback(&hand_model_08, frame, true);
+    Hand_ApplyFeedback(&hand_model_08, feedback, true);
     Hand_InitControllers(&hand_model_08);
     AppCan_Init(&app_can, &hand_model_08, &tx_queue, finger_report);
     CAN_Queue_Init(&tx_queue);

@@ -115,7 +115,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | 3、4、5 | 4、5、6 | 食指 MCP、PIP、DIP |
 | 6、7、8 | 7、8、9 | 中指 MCP、PIP、DIP |
 
-`hand_control.frame` 只在整筆讀取成功後更新。讀取失敗時，偵錯器仍可能顯示上一筆有效值。先看 `hand_control.readDiag.result` 和 `hand_control.fault`。控制迴圈不會拿失敗的讀取結果產生下一筆電流命令。
+`hand_control.feedback` 只在整筆讀取成功後更新。讀取失敗時，偵錯器仍可能顯示上一筆有效值。先看 `hand_control.readDiag.result` 和 `hand_control.fault`。控制迴圈不會拿失敗的讀取結果產生下一筆電流命令。
 
 ## 回報及 Watch 驗證
 
@@ -146,7 +146,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | --- | --- |
 | `hand_control.readMode` | 本次啟動選定的 `DXL_SYNC_READ` 或 `DXL_FAST_SYNC_READ` |
 | `hand_control.group.members[i]->info` | 實際 ID、型號與韌體，需確認 `myServoList[i].identified` |
-| `hand_control.frame.axis[i]` | 同一筆回饋的原始值與 `current_mA`、`velocity_rpm`、`position_deg` |
+| `hand_control.feedback.axis[i]` | 同一筆回饋的原始值與 `current_mA`、`velocity_rpm`、`position_deg` |
 | `goal_current_list[i]` | 控制器計算的目標電流，實際發送結果另見 `hand_control.writeDiag` |
 | `hand_control.sequence / consumed / completed / missed` | 預定輪次、已取走輪次、成功輪數及排程漏拍數。容錯略過另查 `comm` |
 | `hand_control.latenessUs / readUs / computeUs / writeUs / elapsedUs / maxElapsedUs` | 排程延遲、各段耗時、已執行部分耗時，以及跑到寫入階段的最長整輪耗時 |

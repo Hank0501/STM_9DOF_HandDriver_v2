@@ -201,6 +201,7 @@ main.c
 | 首次故障與通訊診斷 | `hand_control.fault`、`hand_control.result`、`hand_control.faultDiag`、`hand_error_code`、`hand_control.status`、`hand_control.comm` |
 | 本輪計時與馬達物件 | `hand_control.elapsedUs`、`time_pass`、`myServoList`、`dxl`、`servoBound` |
 | 手型、軸序、重力 | `hand_model_08.fingers`、`hand_model_08.axes[0]`、`hand_model_08.gravity` |
+| 最近一次完整的九軸回授 | `hand_control.feedback`，第一軸資料可看 `hand_control.feedback.axis[0]` |
 | 手指與九軸資料 | `thumb_sys`、`index_sys`、`middle_sys`、`goal_current_list`、`cur_ang_list`、`cur_vel_list`、`cur_current_list` |
 | 通訊與按鍵 | `app_can`、`can_rx_queue`、`can_tx_queue`、`exc_btn_isPressed` |
 | 拇指關節回報 | `finger_report[0].joint_state.enabled`、`finger_report[0].joint_state.frequency_hz`、`finger_report[0].joint_state.tick_count` |

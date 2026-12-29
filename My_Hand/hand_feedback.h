@@ -14,7 +14,7 @@ typedef struct {
     HandAxisFeedback axis[HAND_AXIS_COUNT];
 } HandFeedback;
 
-void Hand_ApplyFeedback(HandModel *model, const HandFeedback *frame, bool seed);
-void Hand_ApplyRecoveredFeedback(HandModel *model, const HandFeedback *frame, uint32_t sampleUs);
+void Hand_ApplyFeedback(HandModel *model, const HandFeedback *feedback, bool seed);
+void Hand_ApplyRecoveredFeedback(HandModel *model, const HandFeedback *feedback, uint32_t sampleUs);
 
 #endif

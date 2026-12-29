@@ -60,7 +60,7 @@ void App_Init(void)
     return;
   }
 
-  Hand_ApplyFeedback(hand_control.model, &hand_control.frame, true);
+  Hand_ApplyFeedback(hand_control.model, &hand_control.feedback, true);
   Hand_InitControllers(hand_control.model);
   AppCan_Init(&app_can, hand_control.model, &can_tx_queue, finger_report);
   app_can.status = &hand_control.status;
@@ -84,7 +84,7 @@ void App_Init(void)
     halt_on_fault();
     return;
   }
-  Hand_ApplyFeedback(hand_control.model, &hand_control.frame, true);
+  Hand_ApplyFeedback(hand_control.model, &hand_control.feedback, true);
 
   canStarted = Board_StartCAN();
   if (!canStarted)

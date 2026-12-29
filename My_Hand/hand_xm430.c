@@ -133,7 +133,7 @@ bool Hand_Prepare(HandControlState *h, bool tryFast)
     /* Test this group's actual payload before any EEPROM changes. */
     h->startupId = 0;
     h->readMode = tryFast ? DXL_FAST_SYNC_READ : DXL_SYNC_READ;
-    DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->frame, end);
+    DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->feedback, end);
     if (rc != DXL_OK)
         return failed(h, HAND_INIT, rc);
 
@@ -171,10 +171,10 @@ bool Hand_Enable(HandControlState *h)
     return !Hand_CheckFault(h);
 }
 
-DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *frame,
+DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *feedback,
                              DXL_Time time)
 {
-    if (!group || group->count != HAND_AXIS_COUNT || !frame)
+    if (!group || group->count != HAND_AXIS_COUNT || !feedback)
         return DXL_ERR_INVALID_PARAM;
 
     uint8_t raw[HAND_AXIS_COUNT * HAND_FEEDBACK_BYTES];
@@ -186,7 +186,7 @@ DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *
     /* The hand selects 126..135. No state is published on a partial bus read. */
     for (size_t i = 0; i < group->count; ++i) {
         const uint8_t *p = raw + i * HAND_FEEDBACK_BYTES;
-        HandAxisFeedback *a = &frame->axis[i];
+        HandAxisFeedback *a = &feedback->axis[i];
         a->rawCurrent = DXL_DecodeInt16(p);
         a->rawVelocity = DXL_DecodeInt32(p + 2);
         a->rawPosition = DXL_DecodeInt32(p + 6);
@@ -201,7 +201,7 @@ bool Hand_FirstFrame(HandControlState *h)
 {
     if (Hand_CheckFault(h))
         return false;
-    DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->frame,
+    DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->feedback,
                                       DXL_TimeoutMs(HAND_IO_TIMEOUT_MS));
     DXL_GetLastDiag(h->bus, &h->readDiag);
     if (rc != DXL_OK)

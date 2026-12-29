@@ -8,7 +8,7 @@
 #error Insufficient DXL capacity for hand feedback
 #endif
 
-DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *frame,
+DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *feedback,
                              DXL_Time time);
 
 bool Hand_Attach(HandControlState *h, const DXL_BusConfig *config, DXL_Device devices[HAND_AXIS_COUNT]);

@@ -4,7 +4,7 @@
 #include <math.h>
 #include <string.h>
 
-/* Initialize only after the first feedback frame has seeded the joints. */
+/* Initialize only after the first feedback sample has seeded the joints. */
 void Hand_InitControllers(HandModel *model)
 {
     const float control_period_s = (HAND_PERIOD_US / 1000.0f) / 1000.0f;
@@ -89,7 +89,7 @@ HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
     }
 
     uint32_t t = now_us(h);
-    DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->frame, DXL_DeadlineUs(readEnd));
+    DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->feedback, DXL_DeadlineUs(readEnd));
     h->readUs = now_us(h) - t;
     h->elapsedUs = t + h->readUs - start;
     DXL_GetLastDiag(h->bus, &h->readDiag);
@@ -99,7 +99,7 @@ HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
         return HAND_STEP_FATAL;
 
     t = now_us(h);
-    compute(h, &h->frame, goals);
+    compute(h, &h->feedback, goals);
     h->computeUs = now_us(h) - t;
     h->elapsedUs = t + h->computeUs - start;
     if (!on_time(h, HAND_COMPUTE, writeStart))
@@ -135,13 +135,13 @@ HandStepResult Hand_Step(HandControlState *h, float *goals, HandCompute compute)
 }
 
 /* Keep the order of the original whole-hand passes. */
-void Hand_Compute(HandControlState *h, const HandFeedback *frame, float *goals)
+void Hand_Compute(HandControlState *h, const HandFeedback *feedback, float *goals)
 {
     HandModel *m = h->model;
     if (h->comm.consecutiveErrors)
-        Hand_ApplyRecoveredFeedback(m, frame, h->comm.sampleUs);
+        Hand_ApplyRecoveredFeedback(m, feedback, h->comm.sampleUs);
     else
-        Hand_ApplyFeedback(m, frame, false);
+        Hand_ApplyFeedback(m, feedback, false);
     for (int i = 0; i < FINGER_NUM; ++i)
         updateFingerGravity(&m->fingers[i]->finger, m->gravity);
     for (int i = 0; i < FINGER_NUM; ++i)

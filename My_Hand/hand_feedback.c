@@ -7,13 +7,13 @@ float cur_ang_list[HAND_AXIS_COUNT];
 float cur_vel_list[HAND_AXIS_COUNT];
 float cur_current_list[HAND_AXIS_COUNT];
 
-static void apply(HandModel *model, const HandFeedback *frame, bool seed, uint32_t gapUs)
+static void apply(HandModel *model, const HandFeedback *feedback, bool seed, uint32_t gapUs)
 {
     for (unsigned i = 0; i < HAND_AXIS_COUNT; ++i) {
         const HandAxis *axis = &model->axes[i];
         FingerSystem *s = model->fingers[axis->finger];
         int j = axis->joint;
-        const HandAxisFeedback *a = &frame->axis[i];
+        const HandAxisFeedback *a = &feedback->axis[i];
         cur_ang_list[i] = a->position_deg;
         cur_vel_list[i] = a->velocity_rpm;
         cur_current_list[i] = a->current_mA;
@@ -24,12 +24,12 @@ static void apply(HandModel *model, const HandFeedback *frame, bool seed, uint32
     }
 }
 
-void Hand_ApplyFeedback(HandModel *model, const HandFeedback *frame, bool seed)
+void Hand_ApplyFeedback(HandModel *model, const HandFeedback *feedback, bool seed)
 {
-    apply(model, frame, seed, 0);
+    apply(model, feedback, seed, 0);
 }
 
-void Hand_ApplyRecoveredFeedback(HandModel *model, const HandFeedback *frame, uint32_t sampleUs)
+void Hand_ApplyRecoveredFeedback(HandModel *model, const HandFeedback *feedback, uint32_t sampleUs)
 {
-    apply(model, frame, false, sampleUs);
+    apply(model, feedback, false, sampleUs);
 }

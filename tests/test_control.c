@@ -26,14 +26,14 @@ static bool quiet(void)
     return !busyWire;
 }
 
-static void compute(HandControlState *h, const HandFeedback *frame, float *output)
+static void compute(HandControlState *h, const HandFeedback *feedback, float *output)
 {
     if (!readDone || f.rx.State)
         f.orderingFault = true;
     /* Each simulated servo reports its ID as the raw current. */
     for (size_t i = 0; i < HAND_AXIS_COUNT; ++i) {
         const uint8_t id = h->group.members[i]->info.id;
-        if (frame->axis[i].rawCurrent != id)
+        if (feedback->axis[i].rawCurrent != id)
             f.orderingFault = true;
     }
     readDone = false;
@@ -167,12 +167,12 @@ int main(void)
     CHECK(Hand_Prepare(&hand, true) && hand.readMode == DXL_FAST_SYNC_READ);
     CHECK(Hand_Enable(&hand) && Hand_FirstFrame(&hand) && cycle(1));
     CHECK(!standardReads && fastReads == 4 && hand.readDiag.rxBytes == 134);
-    CHECK(hand.frame.axis[0].position_deg == 180.0f && hand.frame.axis[8].rawCurrent == 9);
-    CHECK(hand.frame.axis[0].current_mA == XM430_MA_PER_UNIT && !f.orderingFault);
+    CHECK(hand.feedback.axis[0].position_deg == 180.0f && hand.feedback.axis[8].rawCurrent == 9);
+    CHECK(hand.feedback.axis[0].current_mA == XM430_MA_PER_UNIT && !f.orderingFault);
     corrupt = true;
-    hand.frame.axis[0].rawPosition = 77;
+    hand.feedback.axis[0].rawPosition = 77;
     CHECK(!cycle(1) && hand.result == DXL_ERR_CRC && !hand.readDiag.receivedMask);
-    CHECK(hand.frame.axis[0].rawPosition == 77 && computes == 1 && writes == 1);
+    CHECK(hand.feedback.axis[0].rawPosition == 77 && computes == 1 && writes == 1);
     CHECK(stop() == 0x11);
     CHECK(hand.zeroCurrentMask == 511 && !stops && !f.orderingFault);
 

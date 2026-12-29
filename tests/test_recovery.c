@@ -28,10 +28,10 @@ static void check_current(const uint8_t *tx, uint16_t size)
     readDone = false;
 }
 
-static void compute(HandControlState *h, const HandFeedback *frame, float *out)
+static void compute(HandControlState *h, const HandFeedback *feedback, float *out)
 {
     ++computes;
-    Hand_Compute(h, frame, out);
+    Hand_Compute(h, feedback, out);
     out[8] = extraCurrent;
 }
 
@@ -53,7 +53,7 @@ static bool start(bool fast)
     if (!Hand_Attach(&hand, &cfg, devices) || !Hand_Prepare(&hand, fast) ||
         !Hand_Enable(&hand) || !Hand_FirstFrame(&hand))
         return false;
-    Hand_ApplyFeedback(hand.model, &hand.frame, true);
+    Hand_ApplyFeedback(hand.model, &hand.feedback, true);
     Hand_InitControllers(hand.model);
     hand.scheduledUs = UINT32_MAX - 4300u;
     return cycle() == HAND_STEP_OK && !f.orderingFault;
