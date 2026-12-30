@@ -31,7 +31,7 @@ static bool initialize(HandFeedback *feedback)
 static void send(CAN_Frame frame)
 {
     if (!AppCan_ProcessFrame(&app_can, &frame))
-        Hand_Fail(&hand_control, HAND_FAULT_CAN_TX, DXL_OK);
+        hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
 }
 
 static void report_tick(void) { AppReport_Tick(finger_report); }
@@ -40,7 +40,7 @@ static void report(void)
 {
     for (int i = 0; i < REPORT_COUNT; ++i)
         if (!AppCan_QueueReports(&app_can, (HandReportType)i))
-            Hand_Fail(&hand_control, HAND_FAULT_CAN_TX, DXL_OK);
+            hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
 }
 
 static bool pop(CAN_Frame *frame) { return CAN_Queue_Pop(&tx_queue, frame); }

@@ -18,7 +18,7 @@ static unsigned stage, sent;
 static bool injectTick, rejectTx, button, mailboxBusy;
 static uint32_t lastId;
 static CAN_Frame diagFrame, lastFrame;
-static bool haveFrame, bootFault, diagnosticStarted, busOff;
+static bool haveFrame, bootFault, diagnosticStarted, busOff, rxOverrun;
 static unsigned quietCalls;
 
 static void tick(void)
@@ -95,7 +95,7 @@ bool Board_StartTimers(uint32_t controlPeriodUs)
 
 bool Board_ButtonPressed(void) { return button; }
 bool Board_CanBusOff(void) { return busOff; }
-bool Board_CanRxOverrun(void) { return false; }
+bool Board_CanRxOverrun(void) { return rxOverrun; }
 bool Board_SampleBusQuiet(void) { return true; }
 bool Board_StartDiagnosticCAN(void) { diagnosticStarted = true; return true; }
 bool Board_ReadDiagnostic(CAN_Frame *frame)
@@ -147,14 +147,18 @@ int main(void)
     mailboxBusy = true;
 #endif
     CHECK(hand_control.status.state == HAND_STATE_INITIALIZING);
+    AppCanHealth *health = &app_can.health;
+    CHECK(!health->started && !health->faultEventPending);
     App_Init();
     if (bootFault) {
         CHECK(stage == 7 && !f.orderingFault && diagnosticStarted && !sent);
+        CHECK(health->started && health->faultEventPending && health->faultDetail == CAN_DETAIL_NONE);
         CHECK(hand_control.status.state == HAND_STATE_HALTED && hand_control.startupMotorId == 4);
         CHECK(!zeroWrites && !writes && stops == 1 && hand_control.stop.torqueOffMask == 503);
         mailboxBusy = false;
         App_Poll();
         CHECK(sent == 1 && lastId == 100 && dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_INIT);
+        CHECK(!health->faultEventPending);
         CHECK(dxl_u16(lastFrame.data+6) == 503 && lastFrame.data[5] == 7);
         diagFrame = (CAN_Frame){0, 0, {0}};
         haveFrame = true;
@@ -163,6 +167,8 @@ int main(void)
         return 0;
     }
     CHECK(stage == 6 && !f.orderingFault && !standardReads && !settingWrites);
+    CHECK(health->started && !health->faultEventPending && !health->txWaiting);
+    CHECK(!health->txDropCount && !health->invalidFrameCount && health->faultDetail == CAN_DETAIL_NONE);
     CHECK(hand_control.status.state == HAND_STATE_RUNNING && enabled_mask() == 511);
     CHECK(hand_control.status.errorCode == HAND_ERROR_NONE && !hand_control.status.warningFlags);
     CHECK(app_can.status == &hand_control.status);
@@ -185,6 +191,7 @@ int main(void)
     mailboxBusy = true;
     App_Poll();
     CHECK(!sent && hand_model_08.fingers[0]->controller.control_mode_buffer == FINGER_POS_CTRL);
+    CHECK(health->txWaiting && health->txWaitStartUs == f.now);
     CHECK(hand_model_08.fingers[1]->controller.control_mode_buffer == FINGER_IDLE);
     /* All five Pongs are now eligible. Only three can leave in this poll. */
     mailboxBusy = false;
@@ -194,10 +201,12 @@ int main(void)
     injectTick = true;
     App_Poll();
     CHECK(sent == 4 && writes == 1);
+    CHECK(health->txWaiting && health->txWaitStartUs == f.now);
     App_Poll();
     CHECK(writes == 2 && sent == 4);
     App_Poll();
     CHECK(sent == 5 && !f.orderingFault);
+    CHECK(!health->txWaiting);
 #if defined(TEST_CAN_PRESSURE)
     mailboxBusy = true;
     for (unsigned i = 0; i < CAN_FIFO_SIZE - 1; ++i)
@@ -205,30 +214,59 @@ int main(void)
     CHECK(App_OnCanRx(&ping));
     App_Poll();
     CHECK(hand_control.status.warningFlags == HAND_WARN_CAN_TX_DROP && hand_control.fault.source == HAND_FAULT_NONE);
+    CHECK(health->txDropCount == 1 && health->txWaiting && health->faultDetail == CAN_DETAIL_NONE);
+    uint32_t waitStartUs = health->txWaitStartUs;
     CHECK(sent == 5 && !stops && !zeroWrites);
     for (unsigned i = 0; i < 60; ++i) {
         tick();
         App_Poll();
+        bool stalled = f.now - waitStartUs >= 100000u;
         App_Poll();
+        CHECK((health->faultDetail == CAN_DETAIL_TX_STALLED) == stalled);
     }
     CHECK(hand_control.status.errorCode == HAND_ERROR_CAN_TX && sent == 5 && zeroWrites == 1);
+    CHECK(health->txWaitStartUs == waitStartUs && health->faultDetail == CAN_DETAIL_TX_STALLED);
+    CHECK(health->faultEventPending && health->txDropCount == 1);
     mailboxBusy = false;
     App_Poll();
     CHECK(sent == 6 && lastId == 100 && CAN_Queue_IsFull(&can_tx_queue));
+    CHECK(!health->faultEventPending && health->txDropCount == 1);
     CHECK(lastFrame.data[3] == HAND_WARN_CAN_TX_DROP && !f.orderingFault);
     return 0;
 #elif defined(TEST_BUS_OFF)
     busOff = true;
+    App_OnCanRxFault(CAN_DETAIL_RX_READ_FAILED); /* Bus-off is latched before polling IRQs. */
     tick();
     App_Poll();
     CHECK(writes == 2 && zeroWrites == 1 && sent == 5 && hand_control.status.state == HAND_STATE_HALTED);
     CHECK(hand_control.status.errorCode == HAND_ERROR_CAN_BUS_OFF && !f.orderingFault);
+    CHECK(health->faultDetail == CAN_DETAIL_NONE && health->faultEventPending);
+    return 0;
+#elif defined(TEST_CAN_RX_IRQ) || defined(TEST_CAN_RX_OVERRUN)
+#ifdef TEST_CAN_RX_IRQ
+    AppCanFaultDetail expectedDetail = TEST_CAN_RX_IRQ;
+    App_OnCanRxFault(expectedDetail);
+    CHECK(hand_control.pendingIrqFault == HAND_FAULT_CAN_RX && hand_control.fault.source == HAND_FAULT_NONE);
+    CHECK(health->faultDetail == expectedDetail);
+    /* A subsequent overrun must not replace the first RX detail. */
+    rxOverrun = expectedDetail == CAN_DETAIL_RX_QUEUE_FULL;
+#else
+    AppCanFaultDetail expectedDetail = CAN_DETAIL_RX_FIFO_OVERRUN;
+    rxOverrun = true;
+#endif
+    App_Poll();
+    CHECK(hand_control.status.state == HAND_STATE_HALTED && hand_control.fault.source == HAND_FAULT_CAN_RX);
+    CHECK(hand_control.status.errorCode == HAND_ERROR_CAN_RX && health->faultDetail == expectedDetail);
+    CHECK(!hand_control.dxlComm.totalReadErrors && !hand_control.dxlComm.recoveryPending);
+    CHECK(!health->txDropCount && !health->invalidFrameCount && !f.orderingFault);
+    CHECK(lastId == CANID_HAND_ERROR_RESP && dxl_u16(lastFrame.data+1) == 0x0501 && !lastFrame.data[5]);
     return 0;
 #elif defined(TEST_FIRST_CRC)
     corrupt = true;
     tick();
     App_Poll();
     CHECK(writes == 2 && !hand_control.dxlComm.recoveryPending && zeroWrites == 1);
+    CHECK(health->faultDetail == CAN_DETAIL_NONE);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_READ && lastFrame.data[5] == 13);
     CHECK(hand_control.stop.zeroCurrentMask == HAND_ALL_AXES && !f.orderingFault);
@@ -298,12 +336,16 @@ int main(void)
     CHECK(App_OnCanRx(&marker));
     App_Poll();
     CHECK(hand_control.status.warningFlags == HAND_WARN_CAN_INVALID);
+    CHECK(health->invalidFrameCount == 1);
     CHECK(App_OnCanRx(&clear));
     App_Poll();
+    CHECK(!hand_control.status.warningFlags && health->invalidFrameCount == 1);
     rejectTx = true;
     CHECK(App_OnCanRx(&ping));
     App_Poll();
     CHECK(sent == 8 && !stops && hand_control.fault.source == HAND_FAULT_CAN_TX);
+    CHECK(health->faultDetail == CAN_DETAIL_TX_SUBMIT_FAILED && !health->faultEventPending);
+    CHECK(!health->txDropCount);
     CHECK(!hand_control.status.warningFlags && !dxl_u16(lastFrame.data+3) && !lastFrame.data[5]);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_CAN_TX && dxl_u16(lastFrame.data+6) == 0x0e00);
@@ -329,6 +371,7 @@ int main(void)
         CHECK(lastId == CANID_PING_RESP && !memcmp(lastFrame.data, event.data, 8));
     }
     CHECK(sent == 10 && writes == 2 && zeroWrites == 1 && !stops && !f.orderingFault);
+    CHECK(health->faultDetail == CAN_DETAIL_TX_SUBMIT_FAILED && health->invalidFrameCount == 1);
     CHECK(enabled_mask() == 511 && hand_control.fault.source == HAND_FAULT_CAN_TX);
     return 0;
 }

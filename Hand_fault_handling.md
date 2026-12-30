@@ -4,11 +4,11 @@
 
 下文以 `h` 代表 [App 持有的 hand_control](My_App/app.c#L16)，欄位名稱省略 `h->`。軸、手指、關節索引均從 0 開始。CAN ID 用十進位，`0x` 開頭的值用十六進位。
 
-[故障傳遞](#故障如何傳到整手) · [停機後的 CAN 輪詢](#fault_poll-在停機後做什麼) · [整手狀態與啟動](#整手狀態與啟動) · [欄位速查](#handcontrolcontext-欄位速查) · [讀取容錯](#讀取失敗的兩條路) · [來源與錯誤碼](#故障來源與錯誤碼) · [DXL 診斷](#dxl-診斷與詳細碼) · [警告](#整手與關節警告) · [停機結果](#停機流程與確認結果) · [CAN 封包](#can-封包判讀)
+[故障傳遞](#故障如何傳到整手) · [停機後的 CAN 輪詢](#fault_poll-在停機後做什麼) · [整手狀態與啟動](#整手狀態與啟動) · [欄位速查](#handcontrolcontext-欄位速查) · [讀取容錯](#讀取失敗的兩條路) · [來源與錯誤碼](#故障來源與錯誤碼) · [DXL 診斷](#dxl-診斷與詳細碼) · [CAN 通訊狀態](#can-通訊狀態與故障明細) · [警告](#整手與關節警告) · [停機結果](#停機流程與確認結果) · [CAN 封包](#can-封包判讀)
 
 ## 故障如何傳到整手
 
-**整手致命故障有一個共同記錄點 [latch()](My_Hand/hand_fault.c#L70)。** 各模組先決定錯誤要告警、略過一輪，還是停機。一般故障經過 `Hand_Fail()`，單指控制失敗經過 `Hand_FailFingerControl()`，通訊容錯超限可直接呼叫 `latch()` 指定更精確的錯誤碼。停機動作由 App 的 [halt_on_fault()](My_App/app.c#L208) 統籌。
+**整手致命故障有一個共同記錄點 [latch()](My_Hand/hand_fault.c#L70)。** 各模組先決定錯誤要告警、略過一輪，還是停機。一般故障經過 `Hand_Fail()`，單指控制失敗經過 `Hand_FailFingerControl()`，通訊容錯超限可直接呼叫 `latch()` 指定更精確的錯誤碼。停機動作由 App 的 [halt_on_fault()](My_App/app.c#L223) 統籌。
 
 | 事件從哪裡來 | 哪一層決定如何處理 | 致命時如何記錄 |
 |---|---|---|
@@ -41,26 +41,26 @@ App_Poll()
     呼叫 halt_on_fault()
 ```
 
-這裡 [Hand_Fail()](My_Hand/hand_fault.c#L85) 回傳型別是 `void`。`latch()` 的 `true` 只表示這次成功記下首筆故障。[on_time()](My_Hand/hand_control.c#L34) 讀到已鎖定的故障才回傳 `false`，最後 [App_Poll()](My_App/app.c#L152) 依 `HAND_STEP_FATAL` 決定停機。
+這裡 [Hand_Fail()](My_Hand/hand_fault.c#L85) 回傳型別是 `void`。`latch()` 的 `true` 只表示這次成功記下首筆故障。[on_time()](My_Hand/hand_control.c#L34) 讀到已鎖定的故障才回傳 `false`，最後 [App_Poll()](My_App/app.c#L167) 依 `HAND_STEP_FATAL` 決定停機。
 
 其他路徑由各自的條件決定何時呼叫 `halt_on_fault()`。
 
 | App 當時在執行什麼 | 進入停機的條件 |
 |---|---|
 | [App_Init() 初始化](My_App/app.c#L53) | `Hand_Attach()`、`Hand_Prepare()`、`Hand_Enable()` 或 `Hand_ReadInitialFeedback()` 回傳 `false`。若是板端 CAN 或排程計時器啟動失敗，App 先呼叫 `Hand_Fail()`，再呼叫 `halt_on_fault()`。 |
-| [App_Poll() 進入控制週期](My_App/app.c#L150) | `Hand_Step()` 回傳 `HAND_STEP_FATAL`。若回傳 `HAND_STEP_SKIPPED`，本次輪詢直接返回，後續走通訊復原。 |
-| [App_Poll() 一般輪詢](My_App/app.c#L135) | 在開頭檢查、觀察通訊復原後或 CAN 處理結尾，`Hand_PollFaults()` 回傳 `true`。若在 [CAN 回報迴圈](My_App/app.c#L175) 發現故障，該處先 `return`，下一次 `App_Poll()` 才在開頭處理。 |
+| [App_Poll() 進入控制週期](My_App/app.c#L165) | `Hand_Step()` 回傳 `HAND_STEP_FATAL`。若回傳 `HAND_STEP_SKIPPED`，本次輪詢直接返回，後續走通訊復原。 |
+| [App_Poll() 一般輪詢](My_App/app.c#L146) | 在開頭檢查、觀察通訊復原後或 CAN 處理結尾，`Hand_PollFaults()` 回傳 `true`。若在 [CAN 回報迴圈](My_App/app.c#L190) 發現故障，該處先 `return`，下一次 `App_Poll()` 才在開頭處理。 |
 
 ### 停機後如何進入診斷
 
-[halt_on_fault()](My_App/app.c#L208) 內的執行順序如下。
+[halt_on_fault()](My_App/app.c#L223) 內的執行順序如下。
 
 1. `Board_StopIO()` 停止正常排程及一般 CAN 收發。
 2. [Hand_StopOnFault()](My_Hand/hand_fault.c#L248) 呼叫 `Hand_TryStopMotors()` 記錄 `stop`，再將 `stop_flags()` 的回傳值存入 `status.stopFlags`，最後由 `Hand_StopOnFault()` 設定 `HALTED`。
-3. 若 `canStarted` 為 false，嘗試 `Board_StartDiagnosticCAN()`。若仍失敗，進入 `Board_Fatal() → Error_Handler()`，不會執行 `fault_poll()`。
-4. 若 CAN 已啟動，設定 `eventPending = true`，在 `halt_on_fault()` 內先呼叫一次 [fault_poll()](My_App/app.c#L36)。返回 [main() 主迴圈](Core/Src/main.c#L105) 後，每次 [App_Poll()](My_App/app.c#L129) 看到 `HALTED` 都只呼叫 `fault_poll()` 隨即返回，不會重做停機。
+3. 若 `app_can.health.started` 為 false，嘗試 `Board_StartDiagnosticCAN()`。若仍失敗，進入 `Board_Fatal() → Error_Handler()`，不會執行 `fault_poll()`。
+4. 若 CAN 已啟動，設定 `app_can.health.faultEventPending = true`，在 `halt_on_fault()` 內先呼叫一次 [fault_poll()](My_App/app.c#L35)。返回 [main() 主迴圈](Core/Src/main.c#L105) 後，每次 [App_Poll()](My_App/app.c#L140) 看到 `HALTED` 都只呼叫 `fault_poll()` 隨即返回，不會重做停機。
 
-上述流程適用於由前景程式處理的整手故障。「前景」指 `main()` 呼叫的 `App_Init()`、`App_Poll()` 及其子函式。CubeMX 周邊初始化、TIM2 啟動等失敗可能直接進 [Error_Handler()](Core/Src/main.c#L383) 關中斷並停在迴圈，無法保證有 `HandFaultRecord` 或 CAN 通知。
+上述流程適用於由前景程式處理的整手故障。「前景」指 `main()` 呼叫的 `App_Init()`、`App_Poll()` 及其子函式。CubeMX 周邊初始化、TIM2 啟動等失敗可能直接進 [Error_Handler()](Core/Src/main.c#L385) 關中斷並停在迴圈，無法保證有 `HandFaultRecord` 或 CAN 通知。
 
 ### fault_poll 在停機後做什麼
 
@@ -69,17 +69,17 @@ App_Poll()
 | 函式 | 使用時機 | 處理的問題 |
 |---|---|---|
 | [Hand_PollFaults()](My_Hand/hand_fault.c#L229) | 初始化、控制與通訊復原期間 | 有沒有故障需要中止正常工作？檢查中斷旗標、UART 錯誤及已鎖定的故障。 |
-| [fault_poll()](My_App/app.c#L36) | `HALTED`，停機處置已結束 | 如何把已記錄的 `hand_control.status` 送給上位機？不再讀寫馬達、重做停機或解除故障。 |
+| [fault_poll()](My_App/app.c#L35) | `HALTED`，停機處置已結束 | 如何把已記錄的 `hand_control.status` 送給上位機？不再讀寫馬達、重做停機或解除故障。 |
 
 每次呼叫依序執行以下三步。
 
 1. **檢查 CAN。** 若 CAN 尚未啟動或正在 Bus-off，立即返回，保留尚未送出的事件。
-2. **主動通知一次（ID 100）。** `eventPending` 為 true 且有空的傳送 Mailbox 時，先清除 `eventPending`，再呼叫 `Board_Send()`。沒有空位就留到下一輪。若已呼叫 `Board_Send()` 卻失敗，程式不會自動重送這筆事件。
+2. **主動通知一次（ID 100）。** `app_can.health.faultEventPending` 為 true 且有空的傳送 Mailbox 時，先清除此旗標，再呼叫 `Board_Send()`。沒有空位就留到下一輪。若已呼叫 `Board_Send()` 卻失敗，程式不會自動重送這筆事件。
 3. **回覆查詢（ID 0 → ID 101）。** [Board_ReadDiagnostic()](Core/Src/main.c#L239) 每輪直接從 CAN FIFO0 最多取一幀。只有標準資料幀、ID 0、DLC 為 0 或 8，且有空的傳送 Mailbox，才嘗試回覆 ID 101。已取出的 Ping 若無法回覆，不會留到下輪，上位機可再次查詢。
 
 停機時停用了一般 CAN 接收中斷通知，診斷改由前景直接讀取硬體 FIFO，不經一般 RX、TX 軟體佇列。模式切換、軌跡、力控及清警告等指令即使被讀到也不執行。
 
-例如上位機在停機後才連線，可以送出 **ID 0、DLC 0**。收到的 ID 101 與原本 ID 100 使用[相同的 8 bytes 狀態格式](#can-封包判讀)。回覆中的 `HALTED` 表示韌體已停止正常控制，還要看 `stopFlags` 才知道哪些停機動作已確認。可對照[傳送暫時無空位](tests/test_app.c#L151)及[事件送出失敗後重複 Ping](tests/test_app.c#L303)的測試。
+例如上位機在停機後才連線，可以送出 **ID 0、DLC 0**。收到的 ID 101 與原本 ID 100 使用[相同的 8 bytes 狀態格式](#can-封包判讀)。回覆中的 `HALTED` 表示韌體已停止正常控制，還要看 `stopFlags` 才知道哪些停機動作已確認。可對照[傳送暫時無空位](tests/test_app.c#L153)及[事件送出失敗後重複 Ping](tests/test_app.c#L343)的測試。
 
 ### 從食指模式無效追到停機
 
@@ -88,7 +88,7 @@ App_Poll()
 1. [Finger_UpdateControl()](My_Finger/finger_runtime.c#L197) 找不到對應模式，回傳 `FINGER_INVALID_MODE`。[Hand_Compute()](My_Hand/hand_control.c#L150) 知道正在算第幾指，呼叫 `Hand_FailFingerControl(h, 1, result)` 後返回。
 2. `latch()` 接受第一筆故障，同時填入 `fault.source = HAND_FAULT_COMPUTE`、`fault.dxlResult = DXL_OK`、`status.errorCode = 0x0402`、`status.dxlDetail = 0`，並切到 `STOPPING`。接著 `Hand_FailFingerControl()` 補上 `fault.fingerIndex = 1`、`fault.fingerResult = FINGER_INVALID_MODE`。
 3. `Hand_Compute()` 回傳型別是 `void`。[Hand_Step()](My_Hand/hand_control.c#L102) 在運算後透過 `on_time() → Hand_PollFaults()` 看到故障，回傳 `HAND_STEP_FATAL`。本輪不會把剛算到一半的正常電流命令送出去。
-4. [App_Poll()](My_App/app.c#L150) 收到 `HAND_STEP_FATAL`，進入停機。假設零電流群寫成功，第二軸讀回失敗，接著九軸都確認關閉扭矩，則 `stop.zeroCurrentMask = 0x0001`、`stop.fallbackUsed = true`、`stop.torqueOffMask = 0x01FF`。
+4. [App_Poll()](My_App/app.c#L165) 收到 `HAND_STEP_FATAL`，進入停機。假設零電流群寫成功，第二軸讀回失敗，接著九軸都確認關閉扭矩，則 `stop.zeroCurrentMask = 0x0001`、`stop.fallbackUsed = true`、`stop.torqueOffMask = 0x01FF`。
 5. 處置結束後 `status.state = HALTED`、`status.stopFlags = 0x17FF`。**第一次故障仍是食指控制無效，錯誤碼仍為 `0x0402`。** 後續讀回失敗影響停機結果，沒有蓋掉原始原因。
 
 ### 如果換成馬達 ID 7 回報硬體 Alert
@@ -110,7 +110,7 @@ App_Poll()
 
 `pendingIrqFault` 和 `fault.source` 共用 `HandFaultSource` 型別，寫入者和有效時機不同。
 
-- **中斷記錄待處理事件。** [CAN RX callback](Core/Src/main.c#L328) 遇到 FIFO 溢位、取幀失敗或軟體 RX 佇列放不下時，經 `App_OnCanRxFault()` 將 `pendingIrqFault` 設為 `HAND_FAULT_CAN_RX`，並停用 RX 通知。UART 中斷走另一條路，經 `DXL_OnUartError()` 累積到 `bus->uartError`。
+- **中斷記錄待處理事件。** [CAN RX callback](Core/Src/main.c#L328) 遇到 FIFO 溢位、取幀失敗或軟體 RX 佇列放不下時，經 `App_OnCanRxFault(detail)` 先在 `app_can.health.faultDetail` 記錄[接收故障明細](#can-通訊狀態與故障明細)，再將 `pendingIrqFault` 設為 `HAND_FAULT_CAN_RX`，並停用 RX 通知。UART 中斷走另一條路，經 `DXL_OnUartError()` 累積到 `bus->uartError`。
 - **前景正式鎖定。** [Hand_PollFaults()](My_Hand/hand_fault.c#L229) 先處理 `pendingIrqFault`，再處理 DXL 的 `uartError`，最後回傳 `fault.source != HAND_FAULT_NONE`。即使沒有新中斷，先前已鎖定的 Finger 或 DXL 故障也會讓它回傳 `true`。
 - **分開的原因。** 若中斷直接先寫 `fault.source`，`latch()` 會認為已有故障而拒絕補齊 `errorCode`、`dxlDiag` 和 `STOPPING`。`pendingIrqFault` 宣告為 `volatile`，供前景讀取中斷更新的值。正式故障紀錄由前景統一寫入。目前 `pendingIrqFault` 是單一旗標，輪詢後不清除，沒有事件佇列或計數功能。
 
@@ -341,6 +341,33 @@ App_Poll()
 | `rxStopResult` | 接收清理結果。即使主結果為 CRC，仍可能同時有停收失敗，因而禁止略過。 |
 | `consecutiveFailures` | 庫追蹤群組讀取的連續失敗數，群讀成功即可清零。整手的 `dxlComm.consecutiveErrors` 要等完整控制輪成功才清零。 |
 
+## CAN 通訊狀態與故障明細
+
+在 Watch 展開 [`app_can.health`](My_App/app_can_health.h)。先看 `hand_control.status.errorCode` 判斷整手停機原因，再看 `app_can.health.faultDetail` 區分同一錯誤碼下的原因。若只出現警告，可從兩個計數器判斷發生次數。
+
+| `AppCanHealth` 欄位 | 意義與更新時機 |
+|---|---|
+| `started` | 一般 CAN 或停機後的診斷 CAN 啟動成功。即使為 true，仍可能處於 Bus-off，需另查 `Board_CanBusOff()`。 |
+| `faultEventPending` | 停機後等待嘗試傳送 ID 100。Bus-off 或 Mailbox 暫滿時保留，呼叫 `Board_Send()` 前清除。清除不保證對方已收到。 |
+| `txWaiting` | 前景檢查時一般 TX 佇列仍有待送幀，開始或繼續計時。每次成功提交一幀就結束該段等待，若仍有待送幀則重新計時。 |
+| `txWaitStartUs` | 該段等待的起點，單位 µs。只在 `txWaiting` 為 true 時有意義。停機後不再更新一般 TX 的等待狀態。 |
+| `txDropCount` | Ping 回覆或訂閱回報無法加入一般 TX 佇列的幀數。一次回報若有三幀入列失敗就加三。Mailbox 暫滿或 `Board_Send()` 失敗不計入。 |
+| `invalidFrameCount` | 一般命令 ID 0～15 的 DLC 過短、超過 8，或 Ping 的 DLC 不是 0 或 8 時，逐幀累加。被過濾的延伸幀、遠端幀及未知 ID 不計入。 |
+| `faultDetail` | RX 中斷先記下明細，再通知前景。前景也會檢查 FIFO 溢位及一般 TX 故障。進入停機時只保留與首次鎖定故障相符的明細。 |
+
+| 值 | `AppCanFaultDetail` | 觸發條件 | 整手錯誤碼 |
+|---|---|---|---|
+| 0 | `CAN_DETAIL_NONE` | 沒有 RX／TX 明細。Bus-off 與啟動失敗各有獨立錯誤碼。 | 無故障或其他錯誤，例如 `0x0503`、`0x0504` |
+| 1 | `CAN_DETAIL_RX_FIFO_OVERRUN` | RX 中斷或前景讀到硬體 FIFO0 溢位旗標。 | `0x0501` |
+| 2 | `CAN_DETAIL_RX_QUEUE_FULL` | 已取出硬體幀，但軟體 RX 佇列已滿。 | `0x0501` |
+| 3 | `CAN_DETAIL_RX_READ_FAILED` | 一般 RX 中斷呼叫 `HAL_CAN_GetRxMessage()` 失敗。 | `0x0501` |
+| 4 | `CAN_DETAIL_TX_SUBMIT_FAILED` | 一般 TX 取出待送幀後，`Board_Send()` 回傳失敗。 | `0x0502` |
+| 5 | `CAN_DETAIL_TX_STALLED` | 一般 TX 仍有待送幀，前景檢查到連續至少 100 ms 未成功提交任何一幀。 | `0x0502` |
+
+**例如 TX 佇列滿時**，新回報入列失敗會累加 `txDropCount` 並設定 `HAND_WARN_CAN_TX_DROP`。若既有資料仍能持續送出，機器手可以繼續運作。若一直沒有進展，達到 100 ms 門檻才會因 `CAN_DETAIL_TX_STALLED` 停機。直接提交失敗則立即觸發 `CAN_DETAIL_TX_SUBMIT_FAILED`。
+
+[AppCan_Init()](My_App/app_can.c#L6) 將七個欄位歸零。兩個計數器到 `UINT32_MAX` 即停止累加，ID 15 的 B0 bit 7 只清除整手警告，保留累計值。停機後的 [fault_poll()](#fault_poll-在停機後做什麼) 不再更新這兩個計數器或改寫故障明細。明細只保存在 RAM，ID 100／101 仍使用原本的 8 bytes，CAN RX／TX 故障的 B5 維持 0。
+
 ## 整手與關節警告
 
 `status.warningFlags` 以位元累積事件。警告可和致命錯誤同時存在，也可能在恢復正常後保留。只看警告無法判斷目前是否停機。
@@ -352,7 +379,7 @@ App_Poll()
 | `0x04` | `HAND_WARN_DXL_FRAME` | 控制讀取回報 Header 或 Length 錯誤。 |
 | `0x08` | `HAND_WARN_DXL_RECOVERED` | 略過後首次完成一整輪有效控制。 |
 | `0x10` | `HAND_WARN_CAN_TX_DROP` | Ping 回覆或訂閱回報無法加入 TX 佇列。持續無法送出另有 TX 停機條件。 |
-| `0x20` | `HAND_WARN_CAN_INVALID` | [AppCan_ProcessFrame()](My_App/app_can.c#L26) 發現已處理 ID 的 DLC 不符。ID 大於 15 直接忽略。 |
+| `0x20` | `HAND_WARN_CAN_INVALID` | [AppCan_ProcessFrame()](My_App/app_can.c#L31) 發現已處理 ID 的 DLC 不符。ID 大於 15 直接忽略。 |
 | `0x40` | `HAND_WARN_BUTTON` | 前景首次觀察到 PA0 按鍵。只記錄一次，不觸發停機。 |
 
 [單指程式](My_Finger/finger_runtime.c#L71) 另有 `model->fingers[i]->controller.warning_code[j]`，每個關節獨立累積，不會自動併入整手警告或呼叫 `latch()`。
@@ -367,7 +394,7 @@ App_Poll()
 
 ## 停機流程與確認結果
 
-[halt_on_fault()](My_App/app.c#L208) 先呼叫 [Board_StopIO()](Core/Src/main.c#L266)，停用 TIM6、TIM7 排程中斷與一般 CAN 接收通知，取消待送 Mailbox，保留 DXL 計時與 UART、DMA 中斷。接著 [Hand_StopOnFault()](My_Hand/hand_fault.c#L248) 執行 [Hand_TryStopMotors()](My_Hand/hand_xm430.c#L286)，最後計算 `status.stopFlags` 並設為 `HALTED`。
+[halt_on_fault()](My_App/app.c#L223) 先呼叫 [Board_StopIO()](Core/Src/main.c#L266)，停用 TIM6、TIM7 排程中斷與一般 CAN 接收通知，取消待送 Mailbox，保留 DXL 計時與 UART、DMA 中斷。接著 [Hand_StopOnFault()](My_Hand/hand_fault.c#L248) 執行 [Hand_TryStopMotors()](My_Hand/hand_xm430.c#L286)，最後計算 `status.stopFlags` 並設為 `HALTED`。
 
 1. **檢查能否操作。** 群組未建滿九軸、已嘗試過或沒有故障時，`Hand_TryStopMotors()` 直接返回。其餘先設 `stop.attempted`。若 Bus 要求復原或有 UART 錯誤，[bus_ready()](My_Hand/hand_xm430.c#L224) 才呼叫 `Board_BusQuiet()`，單次最多等 15 ms，需連續安靜 6 ms 再執行 `DXL_RecoverBus()`。若無法復原，後續命令可能根本沒有送出。
 2. **判斷是否先寫零電流。** 需要 `controlReady`、`torqueOnMask == HAND_ALL_AXES`、原故障及診斷均無 Alert，且 `fault.dxlResult` 非 `DXL_ERR_DEVICE`、`DXL_ERR_UNSUPPORTED`。條件不符直接走關扭矩，`fallbackUsed` 維持 false。
@@ -395,7 +422,7 @@ App_Poll()
 
 ## CAN 封包判讀
 
-[AppCan_EncodeStatus()](My_App/app_can_codec.c#L105) 使用 8 bytes，多位元組欄位低位在前。ID **100** 是停機處置後的單次事件傳送嘗試，ID **101** 回覆 ID **0** 的 Ping（DLC 0 或 8）。[fault_poll()](My_App/app.c#L36) 只處理故障事件與 Ping。若 CAN 無法啟動、Bus-off 或傳送失敗，可能收不到事件。轉換中的 `STOPPING`、`DEGRADED` 也未必能被即時查到。
+[AppCan_EncodeStatus()](My_App/app_can_codec.c#L105) 使用 8 bytes，多位元組欄位低位在前。ID **100** 是停機處置後的單次事件傳送嘗試，ID **101** 回覆 ID **0** 的 Ping（DLC 0 或 8）。[fault_poll()](My_App/app.c#L35) 只處理故障事件與 Ping。若 CAN 無法啟動、Bus-off 或傳送失敗，可能收不到事件。轉換中的 `STOPPING`、`DEGRADED` 也未必能被即時查到。
 
 | 位置 | 內容 |
 |---|---|

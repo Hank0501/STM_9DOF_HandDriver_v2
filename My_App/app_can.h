@@ -1,6 +1,7 @@
 #ifndef APP_CAN_H
 #define APP_CAN_H
 
+#include "app_can_health.h"
 #include "app_report.h"
 #include "hand_status.h"
 #include "my_canbus.h"
@@ -10,6 +11,7 @@ typedef struct {
     CAN_Queue *tx_queue;
     FingerReportControl *reports;
     HandStatus *status;
+    AppCanHealth health;
 } AppCanContext;
 
 void AppCan_Init(AppCanContext *context, HandModel *model, HandStatus *status,

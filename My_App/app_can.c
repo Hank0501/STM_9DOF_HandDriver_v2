@@ -20,7 +20,12 @@ static HandStatus report_status(const AppCanContext *context)
 
 static bool enqueue(AppCanContext *context, CAN_Frame frame)
 {
-    return CAN_Queue_Push(context->tx_queue, &frame);
+    if (CAN_Queue_Push(context->tx_queue, &frame))
+        return true;
+    /* A single reporting pass can drop multiple frames. */
+    if (context->health.txDropCount != UINT32_MAX)
+        ++context->health.txDropCount;
+    return false;
 }
 
 bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
@@ -30,6 +35,8 @@ bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
         return true;
     if (frame->dlc > 8 || frame->dlc < minDlc[frame->id] ||
         (frame->id == CANID_PING_REQ && frame->dlc != 0 && frame->dlc != 8)) {
+        if (context->health.invalidFrameCount != UINT32_MAX)
+            ++context->health.invalidFrameCount;
         if (context->status)
             context->status->warningFlags |= HAND_WARN_CAN_INVALID;
         return true;

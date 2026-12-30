@@ -136,6 +136,7 @@ static int check_report_controls(void)
     for (int i = 0; i < CAN_FIFO_SIZE - 1; ++i)
         CHECK(CAN_Queue_Push(&tx_queue, &(CAN_Frame){0}));
     CHECK(!AppCan_QueueReports(&app_can, REPORT_FINGER));
+    CHECK(app_can.health.txDropCount == 2); /* One failed push per due finger. */
     CHECK(!finger_report[1].finger_state.tick_count && !finger_report[2].finger_state.tick_count);
     CHECK(finger_report[1].joint_state.tick_count == 22);
     CAN_Queue_Init(&tx_queue);
@@ -362,6 +363,15 @@ int main(void)
     if (rc) return rc;
     for (int i = 0; i < CAN_FIFO_SIZE; ++i)
         SEND(0, 0);
-    CHECK(hand_control.fault.source == HAND_FAULT_CAN_TX && CAN_Queue_IsFull(&tx_queue));
+    CHECK(CAN_Queue_IsFull(&tx_queue) && app_can.health.txDropCount == 3);
+    CHECK(hand_control.fault.source == HAND_FAULT_NONE && (hand_control.status.warningFlags & HAND_WARN_CAN_TX_DROP));
+    SEND(15, CAN_CLEAR_HAND_WARNING);
+    CHECK(!hand_control.status.warningFlags && app_can.health.txDropCount == 3);
+    app_can.health.txDropCount = app_can.health.invalidFrameCount = UINT32_MAX;
+    SEND(0, 0);
+    CHECK(AppCan_ProcessFrame(&app_can, &(CAN_Frame){.id = CANID_PING_REQ, .dlc = 1}));
+    CHECK(app_can.health.txDropCount == UINT32_MAX && app_can.health.invalidFrameCount == UINT32_MAX);
+    AppCan_Init(&app_can, &hand_model_08, &hand_control.status, &tx_queue, finger_report);
+    CHECK(!app_can.health.txDropCount && !app_can.health.invalidFrameCount);
     return check_finger_tuning();
 }

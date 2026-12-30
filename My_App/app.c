@@ -28,18 +28,18 @@ float goal_current_list[HAND_AXIS_COUNT];
 volatile int time_pass;
 
 static void halt_on_fault(void);
-static bool canStarted, eventPending, buttonSeen, txWaiting;
-static uint32_t txWaitStart;
+static bool buttonSeen;
 
 /* One pass of the terminal loop in main(). Never dispatch normal commands
  * or touch the DXL bus here. Even a failed notification leaves Ping usable. */
 static void fault_poll(void)
 {
-  if (!canStarted || Board_CanBusOff())
+  AppCanHealth *health = &app_can.health;
+  if (!health->started || Board_CanBusOff())
     return;
   CAN_Frame frame;
-  if (eventPending && Board_CanSend()) {
-    eventPending = false;
+  if (health->faultEventPending && Board_CanSend()) {
+    health->faultEventPending = false;
     frame = AppCan_EncodeStatus(hand_control.status, true);
     (void)Board_Send(&frame);
   }
@@ -86,8 +86,8 @@ void App_Init(void)
   }
   Hand_ApplyFeedback(hand_control.model, &hand_control.feedback, true);
 
-  canStarted = Board_StartCAN();
-  if (!canStarted)
+  app_can.health.started = Board_StartCAN();
+  if (!app_can.health.started)
   {
     Hand_Fail(&hand_control, HAND_FAULT_CAN_START, DXL_OK);
     halt_on_fault();
@@ -121,9 +121,20 @@ bool App_OnCanRx(CAN_Frame *frame)
   return CAN_Queue_Push(&can_rx_queue, frame);
 }
 
-void App_OnCanRxFault(void)
+void App_OnCanRxFault(AppCanFaultDetail detail)
 {
+  if (app_can.health.faultDetail == CAN_DETAIL_NONE)
+    app_can.health.faultDetail = detail;
   hand_control.pendingIrqFault = HAND_FAULT_CAN_RX;
+}
+
+/* Keep the detail of the first latched fault, even if the TX timeout is also due. */
+static void fail_can_tx(AppCanFaultDetail detail)
+{
+  if (hand_control.fault.source != HAND_FAULT_NONE)
+    return;
+  app_can.health.faultDetail = detail;
+  Hand_Fail(&hand_control, HAND_FAULT_CAN_TX, DXL_OK);
 }
 
 void App_Poll(void)
@@ -134,8 +145,12 @@ void App_Poll(void)
   }
   if (Board_CanBusOff())
     Hand_Fail(&hand_control, HAND_FAULT_CAN_BUS_OFF, DXL_OK);
-  if (Board_CanRxOverrun())
+  AppCanHealth *health = &app_can.health;
+  if (Board_CanRxOverrun()) {
+    if (health->faultDetail == CAN_DETAIL_NONE)
+      health->faultDetail = CAN_DETAIL_RX_FIFO_OVERRUN;
     Hand_Fail(&hand_control, HAND_FAULT_CAN_RX, DXL_OK);
+  }
   if (Hand_PollFaults(&hand_control)) {
     halt_on_fault();
     return;
@@ -186,18 +201,18 @@ void App_Poll(void)
     if (!CAN_Queue_Pop(&can_tx_queue, &tx_frame))
       break;
     if (!Board_Send(&tx_frame)) {
-      Hand_Fail(&hand_control, HAND_FAULT_CAN_TX, DXL_OK);
+      fail_can_tx(CAN_DETAIL_TX_SUBMIT_FAILED);
       break;
     }
-    txWaiting = false;
+    health->txWaiting = false;
   }
   if (!CAN_Queue_IsEmpty(&can_tx_queue)) {
     uint32_t now = DXL_NowUs(hand_control.bus);
-    if (!txWaiting)
-      txWaitStart = now;
-    else if (now - txWaitStart >= CAN_TX_STALL_US)
-      Hand_Fail(&hand_control, HAND_FAULT_CAN_TX, DXL_OK);
-    txWaiting = true;
+    if (!health->txWaiting)
+      health->txWaitStartUs = now;
+    else if (now - health->txWaitStartUs >= CAN_TX_STALL_US)
+      fail_can_tx(CAN_DETAIL_TX_STALLED);
+    health->txWaiting = true;
   }
   if (Hand_PollFaults(&hand_control))
     halt_on_fault();
@@ -208,13 +223,17 @@ void App_Poll(void)
 static void halt_on_fault(void)
 {
   Board_StopIO();
+  /* Discard a concurrent RX indication if a different fault was latched first. */
+  AppCanHealth *health = &app_can.health;
+  if (hand_control.fault.source != HAND_FAULT_CAN_RX && hand_control.fault.source != HAND_FAULT_CAN_TX)
+    health->faultDetail = CAN_DETAIL_NONE;
   Hand_StopOnFault(&hand_control, Board_BusQuiet);
-  if (!canStarted)
-    canStarted = Board_StartDiagnosticCAN();
-  if (!canStarted) {
+  if (!health->started)
+    health->started = Board_StartDiagnosticCAN();
+  if (!health->started) {
     Board_Fatal();
     return;
   }
-  eventPending = true;
+  health->faultEventPending = true;
   fault_poll();
 }

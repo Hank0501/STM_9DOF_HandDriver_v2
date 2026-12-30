@@ -19,6 +19,7 @@ static bool remote, aborted;
 static DXL_Bus *servo;
 static uint32_t origin, tick, uartError;
 static unsigned reportTicks, txComplete, rxStopped, rxFaults, timerStage;
+static AppCanFaultDetail rxDetail;
 static bool rejectRx;
 static CAN_Queue queue;
 static CAN_FilterTypeDef filter;
@@ -31,7 +32,7 @@ void App_OnControlStart(uint32_t nowUs) { origin = nowUs; }
 void App_OnControlTick(uint32_t nowUs) { tick = nowUs; }
 void App_OnReportTick(void) { ++reportTicks; }
 bool App_OnCanRx(CAN_Frame *frame) { return CAN_Queue_Push(&queue, frame); }
-void App_OnCanRxFault(void) { ++rxFaults; }
+void App_OnCanRxFault(AppCanFaultDetail detail) { ++rxFaults; rxDetail = detail; }
 
 void DXL_OnTxComplete(DXL_Bus *bus)
 {
@@ -241,16 +242,19 @@ int main(void)
     CHECK(CAN_Queue_IsFull(&queue));
     HAL_CAN_RxFifo0MsgPendingCallback(&hcan1);
     CHECK(rxFaults == 1 && !notifications && !available);
+    CHECK(rxDetail == CAN_DETAIL_RX_QUEUE_FULL);
     CAN_Queue_Init(&queue);
     CHECK(Board_StartCAN());
     rejectRx = true;
     available = 1;
     HAL_CAN_RxFifo0MsgPendingCallback(&hcan1);
     CHECK(rxFaults == 2 && !notifications && CAN_Queue_IsEmpty(&queue));
+    CHECK(rxDetail == CAN_DETAIL_RX_READ_FAILED);
     CHECK(Board_StartCAN());
     canRegs.RF0R = CAN_RF0R_FOVR0;
     HAL_CAN_RxFifo0MsgPendingCallback(&hcan1);
     CHECK(rxFaults == 3 && !notifications && available == 1);
+    CHECK(rxDetail == CAN_DETAIL_RX_FIFO_OVERRUN);
     canRegs.RF0R = 0;
     CHECK(Board_StartCAN());
     Board_StopIO();

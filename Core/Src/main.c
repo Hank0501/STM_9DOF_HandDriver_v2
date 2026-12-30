@@ -335,7 +335,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can)
   {
     /* Releasing FIFO0 in HAL can clear the write-one-to-clear overrun flag. */
     if (Board_CanRxOverrun()) {
-      App_OnCanRxFault();
+      App_OnCanRxFault(CAN_DETAIL_RX_FIFO_OVERRUN);
       (void)HAL_CAN_DeactivateNotification(can, CAN_IT_RX_FIFO0_MSG_PENDING);
       break;
     }
@@ -349,8 +349,10 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can)
       frame.dlc = header.DLC;
       if (App_OnCanRx(&frame))
         continue;
+      App_OnCanRxFault(CAN_DETAIL_RX_QUEUE_FULL);
+    } else {
+      App_OnCanRxFault(CAN_DETAIL_RX_READ_FAILED);
     }
-    App_OnCanRxFault();
     (void)HAL_CAN_DeactivateNotification(can, CAN_IT_RX_FIFO0_MSG_PENDING);
     break;
   }

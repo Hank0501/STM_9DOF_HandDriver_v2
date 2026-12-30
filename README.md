@@ -20,6 +20,7 @@ STM32F407 透過 CAN 接收手指命令，透過 USART6 操作九顆 XM430。馬
 | CAN 命令、回報組包與入列順序 | [app_can.c](My_App/app_can.c)、[app_can_codec.c](My_App/app_can_codec.c) | [app.c](My_App/app.c) 每輪工作量及 TX 佇列容量 |
 | 各指訂閱遮罩、回報頻率與計時 | [app_report.c](My_App/app_report.c)、[app_report.h](My_App/app_report.h) | TIM7 週期、`REPORT_TICK_MS` 和 `finger_report[i]` |
 | CAN 佇列容量、FIFO、濾波器、Mailbox | [my_canbus.h](My_CANBus/my_canbus.h)、[my_canbus.c](My_CANBus/my_canbus.c)、[main.c](Core/Src/main.c) 的 CAN1 服務 | 周邊位元率及腳位看 [CubeMX 專案](Hand_driver_v2.ioc) |
+| CAN 狀態、丟幀統計與收發故障明細 | [app_can_health.h](My_App/app_can_health.h)、[app.c](My_App/app.c)、[app_can.c](My_App/app_can.c) | [欄位與觸發條件](Hand_fault_handling.md#can-通訊狀態與故障明細)、[App 故障測試](tests/test_app.c) |
 | XM430 回讀欄位、位移、原始值與實體單位轉換 | [hand_xm430.c](My_Hand/hand_xm430.c) 的 `Hand_ReadFeedback`、[hand_xm430.h](My_Hand/hand_xm430.h) 的 `HAND_FEEDBACK_BYTES` | [回授結構](My_Hand/hand_feedback.h)、DXL 容量和讀取期限 |
 | 九軸回授分派、角度零點扣除、角速度差分 | [Hand_ApplyFeedback](My_Hand/hand_feedback.c) 依軸表分派，[Finger_UpdateJoint](My_Finger/finger_runtime.c) 更新關節 | `cur_vel_list` 保存馬達 rpm，控制用的 `cur_q_dot` 為差分濾波後的 rad/s |
 | XM430 工作模式、設定驗證、Torque Enable、輸出暫存器 | [hand_xm430.c](My_Hand/hand_xm430.c) | 模式改變時同步檢查命令單位、初始化、限制值與停機讀回 |
@@ -100,7 +101,7 @@ main.c
 | USART6 與 PD15 | 持有常駐 `dxl`，`Board_Init` 提供匯流排及 `DXL_BusConfig` | `App_Init` 使用 `Hand_Attach` 建立馬達群組 |
 | TIM6 | 核對週期，清除計數及更新旗標，在啟用中斷前傳入 TIM2 起始時間 | [app.h](My_App/app.h) 的 `App_OnControlStart`、`App_OnControlTick` |
 | TIM7 | 每 500 µs 通知一次 | `App_OnReportTick` 更新訂閱計數 |
-| CAN1 FIFO0 | 讀取硬體幀，讀取或入列失敗時停止 RX 通知 | `App_OnCanRx` 複製到佇列，`App_OnCanRxFault` 記錄待處理故障 |
+| CAN1 FIFO0 | 讀取硬體幀，FIFO 溢位、讀取或入列失敗時停止 RX 通知 | `App_OnCanRx` 複製到佇列，`App_OnCanRxFault(detail)` 記錄明細並通知前景 |
 | PA0 | 記錄按鍵中斷並提供讀取服務 | `App_Poll` 查詢 `Board_ButtonPressed` |
 | UART TX 完成、錯誤、RX 取消完成 | 在 callback 內立即轉交對應的 DXL 事件 | `DXL_OnTxComplete`、`DXL_OnUartError`、`DXL_OnRxStopped`，維持切向時序 |
 
@@ -148,7 +149,7 @@ main.c
 
 ### 各指回報控制與 CAN 分工
 
-[app.c](My_App/app.c) 持有 `FingerReportControl finger_report[FINGER_NUM]`，索引 0、1、2 依序代表拇指、食指、中指。[AppCanContext](My_App/app_can.h) 的實例 `app_can` 保存 `model`、`tx_queue`、`reports` 及 `status` 指標。`app_can.reports` 指向同一份 `finger_report`。`App_Init` 在啟用中斷前綁定 `status` 與其他指標，並呼叫 `AppReport_Init` 清空各指訂閱。
+[app.c](My_App/app.c) 持有 `FingerReportControl finger_report[FINGER_NUM]`，索引 0、1、2 依序代表拇指、食指、中指。[AppCanContext](My_App/app_can.h) 的實例 `app_can` 保存 `model`、`tx_queue`、`reports` 及 `status` 指標，並以 [`AppCanHealth`](My_App/app_can_health.h) 集中管理 CAN 啟動、故障通知、TX 等待、丟幀與無效幀計數及故障明細。`app_can.reports` 指向同一份 `finger_report`。`App_Init` 在啟用中斷前綁定 `status` 與其他指標，並呼叫 `AppReport_Init` 清空各指訂閱。
 
 | 設定 ID | Watch 表達式，以下以食指為例 | 到期時依序入列 |
 |---|---|---|
@@ -159,7 +160,7 @@ main.c
 1. [AppCan_ProcessFrame](My_App/app_can.c) 呼叫 `AppCan_Decode`。Ping 回覆直接入列，控制指令交給 `Hand_ApplyCommand`，訂閱交給 `AppReport_Subscribe`。
 2. 每筆設定只更新指定類型，B0 取代該類型的整個手指遮罩。選中時設定 `enabled`、清零 `tick_count` 並寫入 `frequency_hz`。未選中時只關閉 `enabled`，上次頻率和計數仍可查看。現行啟用條件只看遮罩，B1 為零時未另外停訂或新增警告。
 3. TIM7 透過 `App_OnReportTick` 呼叫 [AppReport_Tick](My_App/app_report.c)，每 0.5 ms 逐指更新已啟用的計數。前景由 `AppReport_GetDue` 沿用 `0.5f * tick_count >= 1000.0f / frequency_hz` 判斷。10 Hz 在第 200 個 tick 到期，實際入列時點取決於前景排程。
-4. [AppCan_QueueReports](My_App/app_can.c) 依手指狀態、關節狀態、感測器姿態的順序，對每類逐指組包。每指該類的全部封包嘗試入列後才清零計數。若 TX 佇列已滿，仍完成該類的其餘嘗試，再向 App 回傳失敗。
+4. [AppCan_QueueReports](My_App/app_can.c) 依手指狀態、關節狀態、感測器姿態的順序，對每類逐指組包。每指該類的全部封包嘗試入列後才清零計數。若 TX 佇列已滿，每幀入列失敗都會累加 `app_can.health.txDropCount`，仍完成該類的其餘嘗試，再向 App 回傳失敗。
 
 ### Unit byte 編碼與上位機相容性
 
@@ -189,7 +190,7 @@ main.c
 
 ## 故障處置及除錯
 
-各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷把接收錯誤寫入 `hand_control.pendingIrqFault` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
+各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷先在 `app_can.health.faultDetail` 記錄接收故障明細，再將 `hand_control.pendingIrqFault` 設為 `HAND_FAULT_CAN_RX` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
 
 1. [hand_fault.c](My_Hand/hand_fault.c) 只鎖定第一個致命故障。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
 2. App 層的私有函式 [halt_on_fault](My_App/app.c) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
@@ -211,7 +212,7 @@ main.c
 | 手型、軸序、重力 | `hand_model_08.fingers`、`hand_model_08.axes[0]`、`hand_model_08.gravity` |
 | 最近一次完整的九軸回授 | `hand_control.feedback`，第一軸資料可看 `hand_control.feedback.axis[0]` |
 | 手指與九軸資料 | `thumb_sys`、`index_sys`、`middle_sys`、`goal_current_list`、`cur_ang_list`、`cur_vel_list`、`cur_current_list` |
-| 通訊與按鍵 | `app_can`、`can_rx_queue`、`can_tx_queue`、`exc_btn_isPressed` |
+| 通訊與按鍵 | [`app_can.health`](Hand_fault_handling.md#can-通訊狀態與故障明細)、`can_rx_queue`、`can_tx_queue`、`exc_btn_isPressed` |
 | 拇指關節回報 | `finger_report[0].joint_state.enabled`、`finger_report[0].joint_state.frequency_hz`、`finger_report[0].joint_state.tick_count` |
 
 ## 建置與專案維護
