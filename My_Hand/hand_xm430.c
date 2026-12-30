@@ -211,7 +211,7 @@ bool Hand_ReadInitialFeedback(HandControlContext *h)
         Hand_Fail(h, HAND_FAULT_READ, rc);
     if (!Hand_PollFaults(h) && h->torqueOnMask == HAND_ALL_AXES) {
         h->controlReady = true;
-        h->comm.lastValidFeedbackUs = DXL_NowUs(h->bus);
+        h->dxlComm.lastValidFeedbackUs = DXL_NowUs(h->bus);
     }
     return !Hand_PollFaults(h);
 }

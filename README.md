@@ -87,7 +87,7 @@ main.c
 | 第一次致命故障發生在哪個階段、當時的手指或馬達結果 | `fault` | [HandFaultRecord](My_Hand/hand_fault.h) |
 | 哪些停機命令已送出、哪些軸已讀回確認 | `stop` | [HandStopRecord](My_Hand/hand_fault.h) |
 | 哪一拍漏掉、讀取與運算各花多久 | `timing` | [HandTiming](My_Hand/hand_control.h) |
-| 讀取錯誤次數、復原進度與最近一次失敗交易 | `comm` | [HandCommHealth](My_Hand/hand_fault.h) |
+| DXL 回授讀取錯誤次數、復原進度與最近一次失敗交易 | `dxlComm` | [HandDxlCommHealth](My_Hand/hand_fault.h) |
 
 `status.state`、`status.errorCode`、`status.dxlDetail` 各取一個列舉值，`warningFlags` 與 `stopFlags` 可同時設定多個位元。[CAN 編碼器](My_App/app_can_codec.c) 逐欄填入 8 bytes，與編譯器選用的列舉大小無關。`fault.source` 使用內部的 `HandFaultSource`。例如運算逾時時，來源為 `HAND_FAULT_COMPUTE`，錯誤碼為 `HAND_ERROR_CONTROL_DEADLINE`，狀態從 `HAND_STATE_STOPPING` 變成 `HAND_STATE_HALTED`。
 
@@ -194,7 +194,7 @@ main.c
 1. [hand_fault.c](My_Hand/hand_fault.c) 只鎖定第一個致命故障。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
 2. App 層的私有函式 [halt_on_fault](My_App/app.c) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
 3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
-4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_COMM_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
+4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_DXL_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 
 先看 `hand_control.status` 的 `state` 和 `errorCode`，再用 `warningFlags` 確認曾發生的警告，以 `stopFlags` 確認停機處置。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
 
@@ -204,7 +204,7 @@ main.c
 
 | 查看內容 | Watch 表達式 |
 |---|---|
-| 首次故障與通訊診斷 | `hand_control.fault.source`、`hand_control.fault.dxlResult`、`hand_control.fault.dxlDiag`、`hand_control.comm` |
+| 首次故障與 DXL 通訊診斷 | `hand_control.fault.source`、`hand_control.fault.dxlResult`、`hand_control.fault.dxlDiag`、`hand_control.dxlComm` |
 | 手指控制失敗 | `hand_control.fault.fingerResult`、`hand_control.fault.fingerIndex` |
 | 停機確認 | `hand_control.stop.zeroCurrentMask`、`hand_control.stop.torqueOffMask` |
 | 本輪計時與馬達物件 | `hand_control.timing.elapsedUs`、`time_pass`、`myServoList`、`dxl`、`servoBound` |

@@ -97,31 +97,31 @@ void Hand_FailFingerControl(HandControlContext *h, uint8_t fingerIndex, FingerRe
 
 bool Hand_ModesAllowed(const HandControlContext *h)
 {
-    if (!HAND_COMM_MODE_MASK || !h->model)
+    if (!HAND_DXL_MODE_MASK || !h->model)
         return false;
     for (unsigned i = 0; i < FINGER_NUM; ++i) {
         unsigned mode = (unsigned)h->model->fingers[i]->controller.control_mode;
-        if (mode > FINGER_FORCE_CTRL || !(HAND_COMM_MODE_MASK & (1u << mode)))
+        if (mode > FINGER_FORCE_CTRL || !(HAND_DXL_MODE_MASK & (1u << mode)))
             return false;
     }
     return true;
 }
 
-static void expire_errors(HandCommHealth *c, uint32_t now)
+static void expire_errors(HandDxlCommHealth *dxlComm, uint32_t now)
 {
-    while (c->windowErrors &&
-           now - c->window[c->oldest] >= HAND_COMM_WINDOW_MS * 1000u) {
-        c->oldest = (c->oldest + 1u) % DXL_ARRAY_SIZE(c->window);
-        --c->windowErrors;
+    while (dxlComm->windowErrors &&
+           now - dxlComm->window[dxlComm->oldest] >= HAND_DXL_WINDOW_MS * 1000u) {
+        dxlComm->oldest = (dxlComm->oldest + 1u) % DXL_ARRAY_SIZE(dxlComm->window);
+        --dxlComm->windowErrors;
     }
 }
 
 static bool stale(HandControlContext *h, uint32_t now)
 {
-    if (now - h->comm.lastValidFeedbackUs < HAND_COMM_MAX_STALE_US &&
-        now - h->comm.lastOutputUs < HAND_COMM_MAX_STALE_US)
+    if (now - h->dxlComm.lastValidFeedbackUs < HAND_DXL_MAX_STALE_US &&
+        now - h->dxlComm.lastOutputUs < HAND_DXL_MAX_STALE_US)
         return false;
-    latch(h, HAND_FAULT_READ, h->comm.lastErrorDiag.result, HAND_ERROR_COMM_STALE);
+    latch(h, HAND_FAULT_READ, h->dxlComm.lastErrorDiag.result, HAND_ERROR_DXL_STALE);
     return true;
 }
 
@@ -129,36 +129,36 @@ static bool stale(HandControlContext *h, uint32_t now)
  * pending UART byte resets the quiet interval even if TIM6 has already fired. */
 void Hand_ObserveRecovery(HandControlContext *h)
 {
-    HandCommHealth *c = &h->comm;
-    if (!c->pending || Hand_PollFaults(h))
+    HandDxlCommHealth *dxlComm = &h->dxlComm;
+    if (!dxlComm->recoveryPending || Hand_PollFaults(h))
         return;
     bool quiet = h->sampleQuiet && h->sampleQuiet();
     uint32_t now = DXL_NowUs(h->bus);
     if (!quiet) {
-        c->lastActivityUs = now;
-        c->quietObserved = false;
-    } else if (!c->quietObserved) {
-        c->quietSinceUs = now;
-        c->quietObserved = true;
+        dxlComm->lastActivityUs = now;
+        dxlComm->quietObserved = false;
+    } else if (!dxlComm->quietObserved) {
+        dxlComm->quietSinceUs = now;
+        dxlComm->quietObserved = true;
     }
-    c->quietUs = quiet ? now - c->quietSinceUs : 0;
+    dxlComm->quietUs = quiet ? now - dxlComm->quietSinceUs : 0;
     (void)stale(h, now);
 }
 
 bool Hand_RecoverFeedback(HandControlContext *h, uint32_t end)
 {
-    HandCommHealth *c = &h->comm;
+    HandDxlCommHealth *dxlComm = &h->dxlComm;
     Hand_ObserveRecovery(h);
     if (Hand_PollFaults(h))
         return false;
     DXL_Result rc = DXL_ERR_RECOVERY;
-    if (c->quietObserved && c->quietUs >= HAND_COMM_QUIET_US && Hand_ModesAllowed(h))
+    if (dxlComm->quietObserved && dxlComm->quietUs >= HAND_DXL_QUIET_US && Hand_ModesAllowed(h))
         rc = DXL_RecoverBus(h->bus, DXL_DeadlineUs(end));
     if (rc != DXL_OK) {
-        latch(h, HAND_FAULT_READ, rc, HAND_ERROR_COMM_RECOVERY);
+        latch(h, HAND_FAULT_READ, rc, HAND_ERROR_DXL_RECOVERY);
         return false;
     }
-    c->pending = false;
+    dxlComm->recoveryPending = false;
     return true;
 }
 
@@ -166,47 +166,47 @@ bool Hand_RecoverFeedback(HandControlContext *h, uint32_t end)
  * missed schedule, UART fault or unsuccessful DMA cleanup. */
 bool Hand_OnReadError(HandControlContext *h, DXL_Result rc, uint32_t now)
 {
-    HandCommHealth *c = &h->comm;
-    c->lastErrorDiag = h->readDiag;
-    c->lastErrorUs = now;
-    if (c->totalErrors < UINT32_MAX) ++c->totalErrors;
+    HandDxlCommHealth *dxlComm = &h->dxlComm;
+    dxlComm->lastErrorDiag = h->readDiag;
+    dxlComm->lastErrorUs = now;
+    if (dxlComm->totalReadErrors < UINT32_MAX) ++dxlComm->totalReadErrors;
     if (rc == DXL_ERR_CRC) {
         h->status.warningFlags |= HAND_WARN_DXL_CRC;
-        ++c->crcErrors;
+        ++dxlComm->crcErrors;
     } else if (rc == DXL_ERR_RX_TIMEOUT) {
         h->status.warningFlags |= HAND_WARN_DXL_RX_TIMEOUT;
-        ++c->timeoutErrors;
+        ++dxlComm->timeoutErrors;
     } else if (rc == DXL_ERR_HEADER || rc == DXL_ERR_LENGTH) {
         h->status.warningFlags |= HAND_WARN_DXL_FRAME;
-        ++c->frameErrors;
+        ++dxlComm->frameErrors;
     }
-    expire_errors(c, now);
-    c->window[(c->oldest + c->windowErrors) % DXL_ARRAY_SIZE(c->window)] = now;
-    ++c->windowErrors;
-    ++c->consecutiveErrors;
+    expire_errors(dxlComm, now);
+    dxlComm->window[(dxlComm->oldest + dxlComm->windowErrors) % DXL_ARRAY_SIZE(dxlComm->window)] = now;
+    ++dxlComm->windowErrors;
+    ++dxlComm->consecutiveErrors;
     if (Hand_PollFaults(h))
         return false;
     if (Hand_IsControlDue(h)) {
         Hand_Fail(h, HAND_FAULT_SCHEDULE, DXL_ERR_DEADLINE);
         return false;
     }
-    if ((rc != DXL_ERR_CRC && !(HAND_COMM_ALLOW_TIMEOUT && rc == DXL_ERR_RX_TIMEOUT)) ||
+    if ((rc != DXL_ERR_CRC && !(HAND_DXL_ALLOW_TIMEOUT && rc == DXL_ERR_RX_TIMEOUT)) ||
         (rc == DXL_ERR_CRC && h->readMode == DXL_FAST_SYNC_READ &&
          h->readDiag.rxBytes != h->readDiag.minRxBytes) ||
         (rc == DXL_ERR_CRC && DXL_DeadlineReached(now, h->timing.scheduledUs + HAND_READ_US)) ||
-        !h->controlReady || !c->previousAllowed || !Hand_ModesAllowed(h) ||
+        !h->controlReady || !dxlComm->previousAllowed || !Hand_ModesAllowed(h) ||
         !h->sampleQuiet || h->readDiag.rxStopResult != DXL_OK || h->readDiag.uartError ||
         !DXL_GetBusState(h->bus).recoveryRequired) {
         Hand_Fail(h, HAND_FAULT_READ, rc);
         return false;
     }
-    if (c->consecutiveErrors > HAND_COMM_MAX_CONSECUTIVE_ERRORS)
-        latch(h, HAND_FAULT_READ, rc, HAND_ERROR_COMM_CONSECUTIVE);
-    else if (c->windowErrors > HAND_COMM_MAX_WINDOW_ERRORS)
-        latch(h, HAND_FAULT_READ, rc, HAND_ERROR_COMM_FREQUENT);
+    if (dxlComm->consecutiveErrors > HAND_DXL_MAX_CONSECUTIVE_ERRORS)
+        latch(h, HAND_FAULT_READ, rc, HAND_ERROR_DXL_CONSECUTIVE);
+    else if (dxlComm->windowErrors > HAND_DXL_MAX_WINDOW_ERRORS)
+        latch(h, HAND_FAULT_READ, rc, HAND_ERROR_DXL_FREQUENT);
     else if (!stale(h, now)) {
-        c->pending = true;
-        c->quietObserved = false;
+        dxlComm->recoveryPending = true;
+        dxlComm->quietObserved = false;
         h->status.state = HAND_STATE_DEGRADED;
         Hand_ObserveRecovery(h);
     }
@@ -215,14 +215,14 @@ bool Hand_OnReadError(HandControlContext *h, DXL_Result rc, uint32_t now)
 
 bool Hand_RecordFeedback(HandControlContext *h, uint32_t now)
 {
-    HandCommHealth *c = &h->comm;
-    expire_errors(c, now);
-    if (c->consecutiveErrors && stale(h, now))
+    HandDxlCommHealth *dxlComm = &h->dxlComm;
+    expire_errors(dxlComm, now);
+    if (dxlComm->consecutiveErrors && stale(h, now))
         return false;
-    c->sampleUs = now - c->lastValidFeedbackUs;
-    if (h->timing.completed && c->sampleUs > c->maxSampleUs)
-        c->maxSampleUs = c->sampleUs;
-    c->lastValidFeedbackUs = now;
+    dxlComm->sampleUs = now - dxlComm->lastValidFeedbackUs;
+    if (h->timing.completed && dxlComm->sampleUs > dxlComm->maxSampleUs)
+        dxlComm->maxSampleUs = dxlComm->sampleUs;
+    dxlComm->lastValidFeedbackUs = now;
     return true;
 }
 

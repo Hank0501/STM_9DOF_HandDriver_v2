@@ -71,12 +71,12 @@ HandStepResult Hand_Step(HandControlContext *h, float *goals, HandCompute comput
     }
     if (!on_time(h, HAND_FAULT_SCHEDULE, readEnd))
         return HAND_STEP_FATAL;
-    HandCommHealth *c = &h->comm;
-    if (c->pending) {
+    HandDxlCommHealth *dxlComm = &h->dxlComm;
+    if (dxlComm->recoveryPending) {
         /* The new read must finish within both the normal period and the
          * maximum feedback gap. Reserve write time before the old goal ages out. */
-        uint32_t feedbackEnd = c->lastValidFeedbackUs + HAND_COMM_MAX_STALE_US;
-        uint32_t outputEnd = c->lastOutputUs + HAND_COMM_MAX_STALE_US;
+        uint32_t feedbackEnd = dxlComm->lastValidFeedbackUs + HAND_DXL_MAX_STALE_US;
+        uint32_t outputEnd = dxlComm->lastOutputUs + HAND_DXL_MAX_STALE_US;
         if (DXL_DeadlineReached(readEnd, feedbackEnd))
             readEnd = feedbackEnd;
         if (DXL_DeadlineReached(txEnd, outputEnd)) {
@@ -117,20 +117,20 @@ HandStepResult Hand_Step(HandControlContext *h, float *goals, HandCompute comput
         timing->maxElapsedUs = timing->elapsedUs;
     if (!on_time(h, HAND_FAULT_WRITE, txEnd))
         return HAND_STEP_FATAL;
-    if (c->consecutiveErrors) {
-        c->lastRecoverySampleUs = c->sampleUs;
-        c->lastRecoveryOutputGapUs = t + timing->writeUs - c->lastOutputUs;
-        ++c->recoveryCount;
-        c->consecutiveErrors = 0;
+    if (dxlComm->consecutiveErrors) {
+        dxlComm->lastRecoverySampleUs = dxlComm->sampleUs;
+        dxlComm->lastRecoveryOutputGapUs = t + timing->writeUs - dxlComm->lastOutputUs;
+        ++dxlComm->recoveryCount;
+        dxlComm->consecutiveErrors = 0;
         h->status.warningFlags |= HAND_WARN_DXL_RECOVERED;
         h->status.state = HAND_STATE_RUNNING;
     }
-    c->lastOutputUs = t + timing->writeUs;
-    c->previousPeakMa = 0.0f;
+    dxlComm->lastOutputUs = t + timing->writeUs;
+    dxlComm->previousPeakMa = 0.0f;
     for (unsigned i = 0; i < HAND_AXIS_COUNT; ++i)
-        if (fabsf(goals[i]) > c->previousPeakMa)
-            c->previousPeakMa = fabsf(goals[i]);
-    c->previousAllowed = Hand_ModesAllowed(h) && c->previousPeakMa <= HAND_COMM_MAX_HOLD_MA;
+        if (fabsf(goals[i]) > dxlComm->previousPeakMa)
+            dxlComm->previousPeakMa = fabsf(goals[i]);
+    dxlComm->previousAllowed = Hand_ModesAllowed(h) && dxlComm->previousPeakMa <= HAND_DXL_MAX_HOLD_MA;
     ++timing->completed;
     return HAND_STEP_OK;
 }
@@ -139,8 +139,8 @@ HandStepResult Hand_Step(HandControlContext *h, float *goals, HandCompute comput
 void Hand_Compute(HandControlContext *h, const HandFeedback *feedback, float *goals)
 {
     HandModel *m = h->model;
-    if (h->comm.consecutiveErrors)
-        Hand_ApplyRecoveredFeedback(m, feedback, h->comm.sampleUs);
+    if (h->dxlComm.consecutiveErrors)
+        Hand_ApplyRecoveredFeedback(m, feedback, h->dxlComm.sampleUs);
     else
         Hand_ApplyFeedback(m, feedback, false);
     for (int i = 0; i < FINGER_NUM; ++i)

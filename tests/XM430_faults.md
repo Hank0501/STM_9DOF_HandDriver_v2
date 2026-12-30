@@ -1,6 +1,6 @@
 # XM430 容錯與停機驗收
 
-**目前未覆寫的建置已開放三種模式的 CRC 容錯。** [hand_policy.h](../My_Hand/hand_policy.h) 的 500 mA 與連續 2 次尚未經本機構實測。首次上板請明確設定 `HAND_COMM_MODE_MASK=0`，讓第一次回授失敗就停機。機器手指定 `DXL_RECOVERY_MANUAL`，保留既有的線路靜默檢查與復原時限。請將韌體及 XM430_STM_Library（配對版本 `1b5736a`）一起 Rebuild。上位機需更新 ID 100、101、102 和 15。
+**目前未覆寫的建置已開放三種模式的 CRC 容錯。** [hand_policy.h](../My_Hand/hand_policy.h) 的 500 mA 與連續 2 次尚未經本機構實測。首次上板請明確設定 `HAND_DXL_MODE_MASK=0`，讓第一次回授失敗就停機。機器手指定 `DXL_RECOVERY_MANUAL`，保留既有的線路靜默檢查與復原時限。請將韌體及 XM430_STM_Library（配對版本 `1b5736a`）一起 Rebuild。上位機需更新 ID 100、101、102 和 15。
 
 ## 1. 上板前
 
@@ -13,14 +13,14 @@
 
 | 巨集 | 預設 | 調整原則 |
 |---|---:|---|
-| `HAND_COMM_MODE_MASK` | 7 | 位元值 1 允許 Idle、2 允許位控、4 允許力控，將要開放的值相加。0 關閉容錯。前一輪和當輪的三指模式都要符合 |
-| `HAND_COMM_MAX_HOLD_MA` | 500.0f | 上一次成功寫入時九軸電流命令的最大絕對值，單位 mA，使用量化前的值。−500 mA 符合，501 mA 超限。只決定讀取失敗時能否略過，正常輸出仍依馬達 Current Limit 檢查 |
-| `HAND_COMM_ALLOW_TIMEOUT` | 0 | 0 僅容許 CRC，1 另允許接收逾時。先量測遲到回覆。DMA 停收失敗永遠不能略過 |
-| `HAND_COMM_MAX_CONSECUTIVE_ERRORS` | 2 | 單看次數，連續第 3 次超限。實際仍受下方 4300 µs 限制。完整讀取、運算和寫入成功才歸零 |
-| `HAND_COMM_WINDOW_MS` | 1000 | 滑動窗口，距現在恰好 1000 ms 的事件已到期 |
-| `HAND_COMM_MAX_WINDOW_ERRORS` | 4 | 窗口內第 5 次停機，成功一輪不清除窗口。若同時達到兩個門檻，優先報連續超限 |
-| `HAND_COMM_QUIET_US` | 300 | 運轉中觀察的連續安靜時間，單位 µs。需超過實測的異常包間空隙並保留裕量 |
-| `HAND_COMM_MAX_STALE_US` | 4300 | 容錯期間限制兩筆有效回授間隔、兩次正常電流寫入完成間隔，單位 µs。這是軟體判斷界限，不保證在此時間內已停電流 |
+| `HAND_DXL_MODE_MASK` | 7 | 位元值 1 允許 Idle、2 允許位控、4 允許力控，將要開放的值相加。0 關閉容錯。前一輪和當輪的三指模式都要符合 |
+| `HAND_DXL_MAX_HOLD_MA` | 500.0f | 上一次成功寫入時九軸電流命令的最大絕對值，單位 mA，使用量化前的值。−500 mA 符合，501 mA 超限。只決定讀取失敗時能否略過，正常輸出仍依馬達 Current Limit 檢查 |
+| `HAND_DXL_ALLOW_TIMEOUT` | 0 | 0 僅容許 CRC，1 另允許接收逾時。先量測遲到回覆。DMA 停收失敗永遠不能略過 |
+| `HAND_DXL_MAX_CONSECUTIVE_ERRORS` | 2 | 單看次數，連續第 3 次超限。實際仍受下方 4300 µs 限制。完整讀取、運算和寫入成功才歸零 |
+| `HAND_DXL_WINDOW_MS` | 1000 | 滑動窗口，距現在恰好 1000 ms 的事件已到期 |
+| `HAND_DXL_MAX_WINDOW_ERRORS` | 4 | 窗口內第 5 次停機，成功一輪不清除窗口。若同時達到兩個門檻，優先報連續超限 |
+| `HAND_DXL_QUIET_US` | 300 | 運轉中觀察的連續安靜時間，單位 µs。需超過實測的異常包間空隙並保留裕量 |
+| `HAND_DXL_MAX_STALE_US` | 4300 | 容錯期間限制兩筆有效回授間隔、兩次正常電流寫入完成間隔，單位 µs。這是軟體判斷界限，不保證在此時間內已停電流 |
 
 **兩次略過與時限的關係**　1,700 µs 一輪，略過一輪後正常更新間隔約 3,400 µs，略過兩輪後約 5,100 µs。後者超過 4,300 µs。若兩次 CRC 都符合略過條件，在模擬中第二次後仍為等待恢復，前景輪詢到回授時限便鎖定 `0x0203`，無須第三次 CRC。實際先觸發的保護取決於回覆、排程及寫入時間。調高次數不會延長時限。先量測機構可承受的維持時間，再決定是否調整時限。
 
@@ -28,9 +28,9 @@
 
 | 驗收步驟 | Keil Define | 預期結果 |
 |---|---|---|
-| 1～2 停機基準 | `HAND_COMM_MODE_MASK=0` | 第一次 CRC 即停機，`0x0206` |
-| 3～4 Idle | `HAND_COMM_MODE_MASK=1,HAND_COMM_MAX_HOLD_MA=0.0f,HAND_COMM_MAX_CONSECUTIVE_ERRORS=1` | 全零輸出可略過一次 CRC，連續第 2 次報 `0x0201` |
-| 5 逾時試驗 | 以上 Idle 組態經量測後另加 `HAND_COMM_ALLOW_TIMEOUT=1` | 停收成功及其餘條件都符合時，才允許略過接收逾時 |
+| 1～2 停機基準 | `HAND_DXL_MODE_MASK=0` | 第一次 CRC 即停機，`0x0206` |
+| 3～4 Idle | `HAND_DXL_MODE_MASK=1,HAND_DXL_MAX_HOLD_MA=0.0f,HAND_DXL_MAX_CONSECUTIVE_ERRORS=1` | 全零輸出可略過一次 CRC，連續第 2 次報 `0x0201` |
+| 5 逾時試驗 | 以上 Idle 組態經量測後另加 `HAND_DXL_ALLOW_TIMEOUT=1` | 停收成功及其餘條件都符合時，才允許略過接收逾時 |
 
 第一輪成功控制前、開機、寫入失敗、UART 或 DMA 錯誤、硬體 Alert、格式或 ID 異常、漏拍、運算或寫入逾期都不允許跳過。Fast CRC 須收到預期位元組數。
 
@@ -42,8 +42,8 @@
 2. **先驗證停機**　在模擬馬達或可控的協定測試台上，等第一筆正常電流寫入後，改壞一次回覆的末尾 CRC。停機基準組態應鎖定 0x0206。檢查正常輸出停止、九軸零目標寫入及讀回，記錄從錯誤到首筆停止指令的時間。測試台可令單軸拒絕零命令，應觸發關扭矩備援。停機後送模式、軌跡、力命令及清警告，確認不產生 DXL 指令。重複 Ping 應取得同一份故障。錯誤排除後人工 Reset。若馬達仍啟用，韌體僅接受已通過設定檢查、電流模式且讀回零目標的軸，先關扭矩並確認後重新初始化。
 3. **單次故障**　改用上表的 Idle 組態，三指 Idle、前一輪輸出全零，第一個正常控制輪完成後再注入一次 CRC。預期當輪無正常寫入，下一輪只有一筆新讀取、一次計算與一次寫入。不得多等 6 ms、補寫舊命令或誤收遲到資料。正常恢復後 ID 101 應為 `00 00 00 09 00 00 00 00`（無其他警告）。送 ID 15、B0 = 0x80 再查，警告清除，歷史統計不變。
 4. **超限**　保持上表的 Idle 組態，每組先 Reset 並等待正常控制。連續兩輪損壞 CRC，預期 0x0201。另一次試驗在一秒內交替送五次損壞和四次有效回覆，預期第 5 次報 0x0202。第 1 次與第 5 次間隔達一秒、其餘未超限時，應繼續。測試時即使清除 Warning 也必須維持原門檻。
-5. **遲到回覆與 Timeout**　以測試台延遲後續馬達回覆，安靜時間不足應報 0x0204，禁止發送新的讀取。分別記錄 Fast、Standard 中段 CRC、最後一顆 CRC、截斷、整包不回的波形。只有在最晚回覆與停收時序可預測後，才加入 `HAND_COMM_ALLOW_TIMEOUT=1` 重測。若實機常見 `rxStopResult=10`，先排查 DMA 取消時間，不要提高容許次數。
-6. **位控與力控**　先在有支撐且受限的測試條件下量測可容許的電流與維持時間。逐步調整模式遮罩與 `HAND_COMM_MAX_HOLD_MA`，測試速度、ESO、恢復第一筆電流、接觸力、位移與釋放風險。在上一筆有非零輸出的狀態下，漏一輪可能使更新間隔由 1.7 ms 增至約 3.4 ms 加抖動。若無法在已驗證的時間與電流界限內恢復，該模式保持關閉。
+5. **遲到回覆與 Timeout**　以測試台延遲後續馬達回覆，安靜時間不足應報 0x0204，禁止發送新的讀取。分別記錄 Fast、Standard 中段 CRC、最後一顆 CRC、截斷、整包不回的波形。只有在最晚回覆與停收時序可預測後，才加入 `HAND_DXL_ALLOW_TIMEOUT=1` 重測。若實機常見 `rxStopResult=10`，先排查 DMA 取消時間，不要提高容許次數。
+6. **位控與力控**　先在有支撐且受限的測試條件下量測可容許的電流與維持時間。逐步調整模式遮罩與 `HAND_DXL_MAX_HOLD_MA`，測試速度、ESO、恢復第一筆電流、接觸力、位移與釋放風險。在上一筆有非零輸出的狀態下，漏一輪可能使更新間隔由 1.7 ms 增至約 3.4 ms 加抖動。若無法在已驗證的時間與電流界限內恢復，該模式保持關閉。
 
 ### Keil Watch
 
@@ -51,12 +51,13 @@
 
 | 欄位 | 用途 |
 |---|---|
-| `comm.totalErrors / crcErrors / timeoutErrors / frameErrors` | 開機後控制讀取失敗累計及分類。啟動交易另看 `fault.dxlDiag` |
-| `comm.windowErrors / consecutiveErrors / recoveryCount` | 窗口、連續次數及完整恢復輪數 |
-| `comm.lastErrorDiag` | 故障讀取原始結果、rxStopResult、rxBytes、receivedMask、uartError。Fast 群組 CRC 不能由零遮罩推定故障軸 |
-| `comm.lastErrorUs / lastActivityUs / quietUs` | 讀取失敗時間、最後一次觀察到線路或硬體尚未安靜的時間、最近安靜時長。時間戳按無號 32 位差值處理 |
-| `comm.previousPeakMa / previousAllowed` | 最近一次成功傳送的命令峰值及當時是否符合容錯條件 |
-| `comm.lastRecoverySampleUs / lastRecoveryOutputGapUs / maxSampleUs` | 最近一次成功恢復時的取樣及電流命令間隔，以及歷史最大取樣間隔 |
+| `dxlComm.totalReadErrors / crcErrors / timeoutErrors / frameErrors` | 控制期間 DXL 回授讀取失敗累計及分類。啟動交易另看 `fault.dxlDiag` |
+| `dxlComm.recoveryPending` | 略過讀取後等待 DXL 匯流排復原。匯流排復原成功即清除，完整控制輪是否恢復另看 `status.state` |
+| `dxlComm.windowErrors / consecutiveErrors / recoveryCount` | 窗口、連續次數及完整恢復輪數 |
+| `dxlComm.lastErrorDiag` | 故障讀取原始結果、rxStopResult、rxBytes、receivedMask、uartError。Fast 群組 CRC 不能由零遮罩推定故障軸 |
+| `dxlComm.lastErrorUs / lastActivityUs / quietUs` | 讀取失敗時間、最後一次觀察到線路或硬體尚未安靜的時間、最近安靜時長。時間戳按無號 32 位差值處理 |
+| `dxlComm.previousPeakMa / previousAllowed` | 最近一次成功傳送的命令峰值及當時是否符合容錯條件 |
+| `dxlComm.lastRecoverySampleUs / lastRecoveryOutputGapUs / maxSampleUs` | 最近一次成功恢復時的取樣及電流命令間隔，以及歷史最大取樣間隔 |
 | `status`、`fault.source / dxlResult / dxlDiag` | 對外診斷及首次鎖定原因。停機 I/O 不得覆寫首次故障 |
 | `stop.zeroCurrentWriteResult / zeroCurrentMask / fallbackUsed / torqueOffMask` | 零命令傳送結果、零目標讀回、是否改走關扭矩、實際關扭矩讀回 |
 

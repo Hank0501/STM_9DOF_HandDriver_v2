@@ -50,17 +50,17 @@ typedef struct {
 } HandStopRecord;
 
 typedef struct {
-    uint32_t totalErrors, crcErrors, timeoutErrors, frameErrors, recoveryCount;
+    uint32_t totalReadErrors, crcErrors, timeoutErrors, frameErrors, recoveryCount;
     uint32_t lastErrorUs, lastValidFeedbackUs, lastOutputUs;
     uint32_t quietSinceUs, lastActivityUs, quietUs, sampleUs, maxSampleUs;
     uint32_t lastRecoverySampleUs, lastRecoveryOutputGapUs;
     float previousPeakMa;
-    uint32_t window[HAND_COMM_MAX_WINDOW_ERRORS + 1u];
+    uint32_t window[HAND_DXL_MAX_WINDOW_ERRORS + 1u];
     uint16_t consecutiveErrors, windowErrors;
     uint8_t oldest;
-    bool pending, quietObserved, previousAllowed;
+    bool recoveryPending, quietObserved, previousAllowed;
     DXL_Diag lastErrorDiag;
-} HandCommHealth;
+} HandDxlCommHealth;
 
 void Hand_Fail(HandControlContext *h, HandFaultSource source, DXL_Result result);
 void Hand_FailFingerControl(HandControlContext *h, uint8_t fingerIndex, FingerResult result);

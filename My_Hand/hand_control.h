@@ -20,7 +20,7 @@
 #if HAND_COMPUTE_US + HAND_WRITE_US + HAND_GUARD_US >= HAND_PERIOD_US
 #error Invalid hand control time budgets
 #endif
-#if HAND_COMM_QUIET_US >= HAND_PERIOD_US
+#if HAND_DXL_QUIET_US >= HAND_PERIOD_US
 #error Recovery must fit in a control period
 #endif
 
@@ -45,7 +45,7 @@ struct HandControlContext {
     HandTiming timing;
     HandFeedback feedback;
     DXL_Diag readDiag, writeDiag;
-    HandCommHealth comm;
+    HandDxlCommHealth dxlComm;
 
     volatile HandFaultSource pendingIrqFault;
     HandFaultRecord fault;

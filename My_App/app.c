@@ -156,7 +156,7 @@ void App_Poll(void)
       time_pass = (int)(hand_control.timing.elapsedUs / 100u);
     return;
   }
-  if (hand_control.comm.pending) {
+  if (hand_control.dxlComm.recoveryPending) {
     /* Hold commands in the RX queue until fresh feedback is available. */
     Hand_ObserveRecovery(&hand_control);
     if (Hand_PollFaults(&hand_control))

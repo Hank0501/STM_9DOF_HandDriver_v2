@@ -228,7 +228,7 @@ int main(void)
     corrupt = true;
     tick();
     App_Poll();
-    CHECK(writes == 2 && !hand_control.comm.pending && zeroWrites == 1);
+    CHECK(writes == 2 && !hand_control.dxlComm.recoveryPending && zeroWrites == 1);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_READ && lastFrame.data[5] == 13);
     CHECK(hand_control.stop.zeroCurrentMask == HAND_ALL_AXES && !f.orderingFault);
@@ -238,37 +238,37 @@ int main(void)
         corrupt = true;
         tick();
         App_Poll();
-        CHECK(hand_control.comm.pending && !quietCalls && writes == 2);
+        CHECK(hand_control.dxlComm.recoveryPending && !quietCalls && writes == 2);
         CHECK(App_OnCanRx(&ping));
         f.now += 500;
         App_Poll();
-        CHECK(sent == 5 && hand_control.comm.quietUs >= 500);
+        CHECK(sent == 5 && hand_control.dxlComm.quietUs >= 500);
         corrupt = false;
         tick();
         App_Poll();
-        CHECK(writes == 3 && hand_control.comm.recoveryCount == 1 && !quietCalls);
+        CHECK(writes == 3 && hand_control.dxlComm.recoveryCount == 1 && !quietCalls);
         App_Poll();
         CHECK(sent == 6 && lastId == 101 && lastFrame.data[3] == 9 && lastFrame.data[0] == 0);
         corrupt = true;
         tick();
         App_Poll();
-        CHECK(hand_control.comm.pending && writes == 3 && !quietCalls);
+        CHECK(hand_control.dxlComm.recoveryPending && writes == 3 && !quietCalls);
         tick();
         App_Poll();
-        HandErrorCode expected = HAND_ERROR_COMM_CONSECUTIVE;
-        if (HAND_COMM_MAX_CONSECUTIVE_ERRORS == 2) {
-            CHECK(hand_control.comm.pending && hand_control.comm.consecutiveErrors == 2);
+        HandErrorCode expected = HAND_ERROR_DXL_CONSECUTIVE;
+        if (HAND_DXL_MAX_CONSECUTIVE_ERRORS == 2) {
+            CHECK(hand_control.dxlComm.recoveryPending && hand_control.dxlComm.consecutiveErrors == 2);
             CHECK(writes == 3 && sent == 6 && !zeroWrites && !quietCalls);
             /* Two missed reads leave too little time for the next tick.
              * Poll at the age boundary without injecting a third error. */
-            f.now = hand_control.comm.lastValidFeedbackUs + HAND_COMM_MAX_STALE_US;
+            f.now = hand_control.dxlComm.lastValidFeedbackUs + HAND_DXL_MAX_STALE_US;
             App_Poll();
-            expected = HAND_ERROR_COMM_STALE;
+            expected = HAND_ERROR_DXL_STALE;
         }
         CHECK(lastId == 100 && lastFrame.data[0] == HAND_STATE_HALTED && lastFrame.data[5] == 13);
         CHECK(dxl_u16(lastFrame.data+1) == expected && lastFrame.data[3] == 9);
         CHECK(sent == 7 && writes == 3 && zeroWrites == 1 && quietCalls == 1 && !f.orderingFault);
-        CHECK(hand_control.comm.windowErrors == 3 && hand_control.stop.zeroCurrentMask == 511);
+        CHECK(hand_control.dxlComm.windowErrors == 3 && hand_control.stop.zeroCurrentMask == 511);
         return 0;
     }
 #endif

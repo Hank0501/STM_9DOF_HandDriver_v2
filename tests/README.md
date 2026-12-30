@@ -104,7 +104,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 
 正式韌體開機會設定馬達並自動啟用扭矩。先固定機構、移除負載，準備獨立停機手段。原本 PA0 按鍵仍只記錄狀態。通訊失效時馬達可能保持前次輸出，停扭矩也可能使負載掉落。
 
-1. 第一次上板先用 `HAND_COMM_MODE_MASK=0` 完整重建。移除覆寫會回到全模式、500 mA、連續 2 次的組態。確認 TIM2 持續以 1 MHz 計數，TIM6 為 1,700 µs，CAN1 為 100 kbit/s，Keil 的堆疊保留 4 KiB。重新生成 CubeMX 後核對庫路徑與新增的來源檔。
+1. 第一次上板先用 `HAND_DXL_MODE_MASK=0` 完整重建。移除覆寫會回到全模式、500 mA、連續 2 次的組態。確認 TIM2 持續以 1 MHz 計數，TIM6 為 1,700 µs，CAN1 為 100 kbit/s，Keil 的堆疊保留 4 KiB。重新生成 CubeMX 後核對庫路徑與新增的來源檔。
 2. `Hand_Prepare` 在共用的 250 ms 期限內逐顆 Ping 並讀取設定，確認型號為 XM430-W350 或 W210、Status Return Level 為 1 或 2。預設全數支援 Fast 才選 Fast，否則選 Standard。寫入設定前以選定模式試讀實際的九軸資料。若要量測標準模式，將 [app.c](../My_App/app.c) 的 `HAND_TRY_FAST_SYNC_READ` 設為 `false` 後重建。試讀失敗會鎖定，控制中不會重試或切換模式。
 3. 啟動時所有軸須關閉扭矩。若 MCU 單獨重設後仍有已啟用的軸，僅對確認為電流模式、零目標且已通過其餘檢查的軸先關扭矩並讀回。限流值必須有效、Drive Mode 的 Torque On by Goal Update 位元為零。僅在有差異時設定電流模式及 Return Delay Time，逐軸讀回設定與零電流目標。改變模式後重讀限流值。設定與啟用階段每次通訊的逾時為 10 ms。參考 [ROBOTIS XM430 控制表](https://emanual.robotis.com/docs/en/dxl/x/xm430-w350/#operating-mode11)。若零目標無法讀回，不會繼續啟動。
 4. 逐軸確認扭矩啟用，等待完成後以新回饋重設濾波與觀測器初值，再啟動 TIM6。正常控制維持角度差分與低通濾波，`cur_vel_list` 另保留馬達回報的 rpm。
@@ -153,7 +153,8 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | `hand_control.group.members[i]->info` | 實際 ID、型號與韌體，需確認 `myServoList[i].identified` |
 | `hand_control.feedback.axis[i]` | 同一筆回饋的原始值與 `current_mA`、`velocity_rpm`、`position_deg` |
 | `goal_current_list[i]` | 控制器計算的目標電流，實際發送結果另見 `hand_control.writeDiag` |
-| `hand_control.timing.sequence / consumed / completed / missed` | 預定輪次、已取走輪次、成功輪數及排程漏拍數。容錯略過另查 `comm` |
+| `hand_control.timing.sequence / consumed / completed / missed` | 預定輪次、已取走輪次、成功輪數及排程漏拍數 |
+| `hand_control.dxlComm.recoveryPending`、`hand_control.dxlComm.totalReadErrors` | 是否正在等待 DXL 匯流排復原、控制期間回授讀取累計失敗次數。詳見 [DXL 通訊診斷](XM430_faults.md#keil-watch) |
 | `hand_control.timing.latenessUs / readUs / computeUs / writeUs / elapsedUs / maxElapsedUs` | 排程延遲、各段耗時、已執行部分耗時，以及跑到寫入階段的最長整輪耗時 |
 | `hand_control.readDiag / writeDiag` | 該輪各自的交易結果。正常九軸讀取的 receivedMask 為 `0x01FF` |
 | `hand_control.status` | 執行狀態、錯誤碼、DXL 詳細碼、警告與停機旗標 |

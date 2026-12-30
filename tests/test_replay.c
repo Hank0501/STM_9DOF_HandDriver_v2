@@ -197,7 +197,7 @@ static int check_status_encoding(void)
 {
     HandStatus status = {
         .state = HAND_STATE_HALTED,
-        .errorCode = HAND_ERROR_COMM_CONSECUTIVE,
+        .errorCode = HAND_ERROR_DXL_CONSECUTIVE,
         .dxlDetail = HAND_DETAIL_DXL_CRC,
         .warningFlags = HAND_WARN_DXL_CRC,
         .stopFlags = HAND_STOP_ZERO_ATTEMPTED | HAND_STOP_ZERO_SENT | HAND_STOP_ZERO_CONFIRMED
