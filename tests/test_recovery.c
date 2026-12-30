@@ -214,7 +214,7 @@ int main(void)
     CHECK(hand.fault.dxlResult == DXL_OK && hand.status.dxlDetail == HAND_DETAIL_NONE);
     CHECK(hand.status.errorCode == HAND_ERROR_CONTROL_INVALID && hand.status.state == HAND_STATE_STOPPING);
     CAN_Frame event = AppCan_EncodeStatus(hand.status, true);
-    CHECK(event.data[1] == 2 && event.data[2] == 4 && event.data[5] == 2);
+    CHECK(event.id == CANID_HAND_ERROR_RESP && event.data[1] == 2 && event.data[2] == 4 && !event.data[5]);
     Hand_Fail(&hand, HAND_FAULT_READ, DXL_ERR_CRC);
     Hand_FailFingerControl(&hand, 0, FINGER_PROJECTION_FAILED);
     CHECK(hand.fault.source == HAND_FAULT_COMPUTE && hand.fault.dxlResult == DXL_OK);
@@ -226,6 +226,8 @@ int main(void)
     CHECK(cycle() == HAND_STEP_FATAL && writes == 1 && hand.fault.source == HAND_FAULT_COMPUTE);
     CHECK(hand.fault.fingerIndex == 2 && hand.fault.fingerResult == FINGER_PROJECTION_FAILED);
     CHECK(hand.fault.dxlResult == DXL_OK && hand.status.errorCode == HAND_ERROR_CONTROL_INVALID);
+    CAN_Frame ping = AppCan_EncodeStatus(hand.status, false);
+    CHECK(ping.id == CANID_PING_RESP && ping.data[1] == 2 && ping.data[2] == 4 && !ping.data[5]);
     return 0;
 #endif
 }

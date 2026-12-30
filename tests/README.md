@@ -20,7 +20,7 @@ python -B ../../Lib/XM430_STM_Library/tests/run_arm.py
 | 執行項目 | 檢查內容 |
 |---|---|
 | [run_replay.py](run_replay.py) 的 firmware C link | 核對 Keil 兩份工程清單、重複來源與遺漏模組。使用實際 HAL 與庫交叉編譯並連結清單中的 C 檔。檢查 6 個 HAL callback 和 29 個全域 Watch 物件，另用編譯器核對 Keil Watch 中的 `hand_control` 成員路徑。CAN 分派、編解碼及回報計時另用 `My_App`、`My_Hand`、`My_CANBus` 三個目錄進行語法檢查。通用 CAN 佇列、單指與兩個生成器各自脫離板級 HAL 編譯。未組譯 Keil 啟動檔，產物僅供連結檢查 |
-| [test_replay.c](test_replay.c) | 使用實際控制器、模擬九軸回饋和 CAN 命令，覆蓋 RX 0～15、TX 100～105、訂閱時點、位控、力控、混合模式、軌跡啟停、無效首點、反向背隙、最大停滯量與佇列滿。檢查狀態封包的固定 8 bytes、未綁定狀態時的初始化回覆、256 個無號編碼、半格四捨五入與上下限。`check_report_controls` 覆蓋 10/20 Hz 混合訂閱、遮罩切換、重新訂閱、到期順序及 TX 佇列滿時的逐幀計數。另驗證丟幀只告警、清警告保留統計、計數飽和與重新初始化歸零。`check_finger_tuning` 重排手指，檢查各指的參數綁定、模式切換保留手調增益及重新初始化恢復預設值 |
+| [test_replay.c](test_replay.c) | 使用實際控制器、模擬九軸回饋和 CAN 命令，覆蓋 RX 0～15、TX 100～105、訂閱時點、位控、力控、混合模式、軌跡啟停、無效首點、反向背隙、最大停滯量與佇列滿。逐 byte 檢查 ID 100、101、102 的 8 bytes，另測未綁定狀態時的 Ping 回覆、256 個無號編碼、半格四捨五入與上下限。`check_report_controls` 覆蓋 10/20 Hz 混合訂閱、遮罩切換、重新訂閱、到期順序及 TX 佇列滿時的逐幀計數。另驗證丟幀只告警、清警告保留統計、計數飽和與重新初始化歸零。`check_finger_tuning` 重排手指，檢查各指的參數綁定、模式切換保留手調增益及重新初始化恢復預設值 |
 | [test_can.c](test_can.c) | 使用實際 [main.c](../Core/Src/main.c)，僅在測試編譯時將韌體入口重新命名。以 RAM 模擬計時器，檢查六個 callback、TIM6 排程起點、UART 事件、PA0、Filter Bank、每次 IRQ 上限、標準資料框、丟棄延伸及遠端框、故障輪詢與 UART 安靜取樣、TX Header、FIFO 溢位、RX 佇列滿與硬體讀取失敗三種明細及停用 RX 通知 |
 | [run_phase5.py](run_phase5.py) 的 [test_control.c](test_control.c) | 使用實際排程、回饋及 DXL 通訊，替代計算函式注入 CRC、逾時、Alert、UART、漏拍、無效電流與 CAN 錯誤。涵蓋 Standard、Fast、混合韌體、未知型號、部分失聯、首次故障、對外錯誤碼與停扭矩確認。另測 `Finger_UpdateJoint` 的首次回授、一般差分、低通濾波與 ESO 初值 |
 | [test_app.c](test_app.c) | 實作 [app_port.h](../My_App/app_port.h) 的板級服務，透過 App 事件與九顆模擬馬達執行實際 App，檢查開機順序、`app_can` 與 `hand_control` 的指標綁定、`finger_report` 計數、控制優先、每次 RX 4 筆與 TX 3 筆上限、傳送中插入 TIM6、TIM7 訂閱、按鍵紀錄、`app_can.health` 的七個欄位、CAN TX 失敗到停機的順序 |
@@ -123,6 +123,16 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 `hand_control.feedback` 只在整筆讀取成功後更新。讀取失敗時，偵錯器仍可能顯示上一筆有效值。先看 `hand_control.readDiag.result` 和 `hand_control.fault.source`。控制迴圈不會拿失敗的讀取結果產生下一筆電流命令。
 
 ## 回報及 Watch 驗證
+
+[封包編碼測試](test_replay.c#L202) 比對以下資料段（十六進位），並確認 DLC 為 8。
+
+| ID | 測試條件 | 預期 B0～7 |
+|---|---|---|
+| 100、101 | 連續讀取失敗，DXL 詳細碼為 CRC，九軸零目標均已確認 | `03 01 02 01 00 0D 00 0E` |
+| 100、101 | 手指控制失敗，零電流未完整確認，備援關扭矩全數確認 | `03 02 04 00 00 00 FF 17` |
+| 102 | 食指位置控制、軌跡完成、最大停滯量 0.5，第一及第三關節有警告 | `01 01 01 80 05 00 00 00` |
+
+[訂閱測試](test_replay.c#L83) 另檢查整手狀態未綁定，以及整手狀態為 `DEGRADED` 且警告為 `0x8021` 的情況。ID 101 反映對應的狀態與警告，ID 102 的 B5～7 都保持為 0。這裡直接測試組包，實際 App 在等待 DXL 復原時會暫緩一般回報。
 
 在 [Keil 設定](../MDK-ARM/Hand_driver_v2.uvoptx) 的 Watch 2 展開 `finger_report`。三個索引依序為拇指、食指、中指。可在模擬測試的 [check_report_controls](test_replay.c) 對照下表。輸入採十進位 CAN ID 與資料值。
 

@@ -327,7 +327,7 @@ int main(void)
     CHECK(sent == 6 && lastId == CANID_FINGER_STATE_RESP);
     CHECK(hand_control.status.warningFlags == HAND_WARN_BUTTON);
     CHECK(!stops && enabled_mask() == 511);
-    CHECK(lastFrame.data[5] == HAND_WARN_BUTTON && !lastFrame.data[7]);
+    CHECK(!lastFrame.data[5] && !lastFrame.data[6] && !lastFrame.data[7]);
     CAN_Frame clear = {CANID_CLEAR_WARNING, 1, {CAN_CLEAR_HAND_WARNING}};
     CHECK(App_OnCanRx(&clear));
     App_Poll();

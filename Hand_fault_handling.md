@@ -373,7 +373,7 @@
 
 ### DXL 診斷與詳細碼
 
-[detail_code()](My_Hand/hand_fault.c#L38) 將 `fault.dxlResult` 轉成穩定的 `status.dxlDetail`。下表列出全部映射，含底層解析中的中間結果。診斷時先看主碼，再用細碼縮小範圍。`0x0402` 的 CAN B5 有[特殊編碼](#can-封包判讀)。
+[detail_code()](My_Hand/hand_fault.c#L38) 將 `fault.dxlResult` 轉成穩定的 `status.dxlDetail`。下表列出全部映射，含底層解析中的中間結果。診斷時先看主碼，再用細碼縮小範圍。[CAN ID 100／101](#can-封包判讀) 的 B5 直接使用這個詳細碼。
 
 | 值 | `HandDetailCode` | `DXL_Result` | 意義或出現時機 |
 |---:|---|---|---|
@@ -495,10 +495,10 @@
 | B0 | `status.state` |
 | B1～2 | `status.errorCode` |
 | B3～4 | `status.warningFlags` |
-| B5 | 一般為 `status.dxlDetail`。若 `errorCode == 0x0402`，為相容舊協定固定填 2，即使 Finger 故障在記憶體中是 `HAND_DETAIL_NONE`。 |
+| B5 | `status.dxlDetail`。手指控制失敗（`0x0402`）沒有 DXL 錯誤，這個 byte 為 `0x00`。 |
 | B6～7 | `status.stopFlags` |
 
-訂閱回報另見 [ID 102 與 103 編碼](My_App/app_can_codec.c#L122)。ID 102 的 B4 是該指哪些關節有警告，B5～6 是整手警告，B7 是整手狀態。ID 103 的 B6～7 才是指定關節的 `warning_code[j]`。
+[ID 102](My_App/app_can_codec.c#L119) 只回報單指資訊。B4 的 bit j 表示該指第 j 個關節有警告，B5～7 保留且固定為 `00 00 00`。要查該關節的 `warning_code[j]`，讀 ID 103 的 B6～7。要查整手狀態與警告，送 ID 0 Ping 並讀取 ID 101 的 B0 與 B3～4。
 
 ## 逐步案例
 
@@ -514,7 +514,7 @@
 2. 前景的 `AppCan_ProcessFrame()` 發現至少需要 2 bytes，跳過解碼。手指的模式命令沒有更新，`invalidFrameCount` 從 0 變為 1，`warningFlags = 0x20`。
 3. 下一拍照常控制，`state = RUNNING`、`errorCode = 0`。再送 ID 15、B0 = `0x80` 後，警告歸零，計數仍為 1。可對照 [test_app.c](tests/test_app.c#L335)。
 
-**若是關節警告，清除的位元不同。** [軌跡佇列測試](tests/test_replay.c#L323) 在軌跡佇列已滿時再送一筆 ID 3，`Finger_QueuePoint()` 將拇指第一關節的 `warning_code[0]` 設上 `0x01`。送 ID 15、B0 = `0x01` 才會清除拇指的關節警告，並將該指各關節軌跡進度歸零。
+**若是關節警告，清除的位元不同。** [軌跡佇列測試](tests/test_replay.c#L348) 在軌跡佇列已滿時再送一筆 ID 3，`Finger_QueuePoint()` 將拇指第一關節的 `warning_code[0]` 設上 `0x01`。送 ID 15、B0 = `0x01` 才會清除拇指的關節警告，並將該指各關節軌跡進度歸零。
 
 ### 一次 CRC 後恢復控制
 
@@ -582,7 +582,7 @@ App_Poll()
 4. [App_Poll()](My_App/app.c#L165) 收到 `HAND_STEP_FATAL`，進入停機。假設零電流群寫成功，第二軸讀回失敗，接著九軸都確認關閉扭矩，則 `stop.zeroCurrentMask = 0x0001`、`stop.fallbackUsed = true`、`stop.torqueOffMask = 0x01FF`。
 5. 處置結束後 `status.state = HALTED`、`status.stopFlags = 0x17FF`。**首次故障仍是食指控制無效，錯誤碼仍為 `0x0402`。** 後續讀回失敗影響停機結果，沒有蓋掉原始原因。
 
-若沒有其他警告，ID 100 依編碼規則為 `03 02 04 00 00 02 FF 17`。B5 固定為 2，不能從它推斷是食指或哪種 `FingerResult`。中指力投影失敗也會得到 `0x0402`，但 [Watch 會看到](tests/test_recovery.c#L223) `fingerIndex = 2`、`fingerResult = FINGER_PROJECTION_FAILED`。
+若沒有其他警告，ID 100 與後續 ID 101 的[資料段](tests/test_replay.c#L225)都是 `03 02 04 00 00 00 FF 17`。B1～2 表示 `0x0402`，B5 為 0，因為 `Hand_FailFingerControl()` 記錄的是 `DXL_OK`。中指力投影失敗也會得到 `0x0402`，但 [Watch 會看到](tests/test_recovery.c#L223) `fingerIndex = 2`、`fingerResult = FINGER_PROJECTION_FAILED`。
 
 ### 馬達 ID 7 回報硬體 Alert
 

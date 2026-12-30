@@ -13,7 +13,7 @@ void AppCan_Init(AppCanContext *context, HandModel *model, HandStatus *status,
 }
 
 /* Zero on the wire means RUNNING. Never infer readiness from a missing status. */
-static HandStatus report_status(const AppCanContext *context)
+static HandStatus ping_status(const AppCanContext *context)
 {
     return context->status ? *context->status : (HandStatus){.state = HAND_STATE_INITIALIZING};
 }
@@ -44,7 +44,7 @@ bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
     AppCanMessage message;
     switch (AppCan_Decode(frame, &message)) {
     case CAN_PING:
-        return enqueue(context, AppCan_EncodeStatus(report_status(context), false));
+        return enqueue(context, AppCan_EncodeStatus(ping_status(context), false));
     case CAN_SUBSCRIBE:
         AppReport_Subscribe(context->reports, message.report, message.command.mask,
                             message.frequency_hz);
@@ -71,7 +71,7 @@ bool AppCan_QueueReports(AppCanContext *context, HandReportType type)
         /* Finish the original reporting pass even if a queue push fails. */
         if (type == REPORT_FINGER) {
             HandFingerState finger = Hand_GetFingerState(context->model, i);
-            ok &= enqueue(context, AppCan_EncodeFinger(i, finger, report_status(context)));
+            ok &= enqueue(context, AppCan_EncodeFinger(i, finger));
         } else if (type == REPORT_JOINT) {
             unsigned count = Hand_JointCount(context->model, i);
             for (uint8_t j = 0; j < count; ++j)

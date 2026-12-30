@@ -83,13 +83,19 @@ static int check_empty(void)
 static int check_report_controls(void)
 {
     CAN_Frame tx;
-    AppCan_Init(&app_can, &hand_model_08, NULL, &tx_queue, finger_report);
-    SEND(0, 0);
-    CHECK(pop(&tx) && tx.id == 101 && tx.data[0] == 4);
-    SEND(12, 1, 100);
-    for (int i = 0; i < 20; ++i) report_tick();
-    report();
-    CHECK(pop(&tx) && tx.id == 102 && tx.data[7] == 4);
+    /* Only Ping carries hand status, including the unbound status fallback. */
+    HandStatus status = {.state = HAND_STATE_DEGRADED, .warningFlags = 0x8021};
+    for (int bound = 0; bound <= 1; ++bound) {
+        AppCan_Init(&app_can, &hand_model_08, bound ? &status : NULL, &tx_queue, finger_report);
+        SEND(0, 0);
+        CHECK(pop(&tx) && tx.id == 101 && tx.data[0] == (bound ? 1 : 4));
+        CHECK(tx.data[3] == (bound ? 0x21 : 0) && tx.data[4] == (bound ? 0x80 : 0));
+        SEND(12, 1, 100);
+        for (int i = 0; i < 20; ++i) report_tick();
+        report();
+        CHECK(pop(&tx) && tx.id == 102 && tx.dlc == 8);
+        CHECK(!tx.data[5] && !tx.data[6] && !tx.data[7]);
+    }
 
     AppCan_Init(&app_can, &hand_model_08, &hand_control.status, &tx_queue, finger_report);
     CHECK(!finger_report[2].finger_state.enabled);
@@ -145,21 +151,20 @@ static int check_report_controls(void)
 
 static int check_unit_bytes(void)
 {
-    const HandStatus status = {.state = HAND_STATE_DEGRADED, .warningFlags = 0x8021};
     /* All 256 encoded levels must round-trip, including the upper half. */
     for (unsigned n = 0; n <= UINT8_MAX; ++n) {
         float value = n * CAN_UNIT_BYTE_RESOLUTION;
-        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = value}, status);
+        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = value});
         CAN_Frame j = AppCan_EncodeJoint(1, 2, (HandJointState){.progress = value, .stall = 1.0f - value});
         CHECK(f.id == 102 && f.dlc == 8 && f.data[3] == n);
-        CHECK(f.data[5] == 0x21 && f.data[6] == 0x80 && f.data[7] == 1);
+        CHECK(!f.data[5] && !f.data[6] && !f.data[7]);
         CHECK(j.id == 103 && j.dlc == 8 && j.data[2] == n && j.data[5] == UINT8_MAX - n);
     }
 
     const float values[] = {-0.1f, 0.0f, 0.1f, 0.5f, 0.8f, 0.9f, 1.0f, 1.1f};
     const uint8_t bytes[] = {0, 0, 26, 128, 204, 230, 255, 255};
     for (size_t i = 0; i < sizeof bytes; ++i) {
-        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = values[i]}, status);
+        CAN_Frame f = AppCan_EncodeFinger(1, (HandFingerState){.maxStall = values[i]});
         CAN_Frame j = AppCan_EncodeJoint(1, 2, (HandJointState){
             .progress = values[i], .stall = values[i], .warnings = 0x80ff});
         CHECK(f.data[3] == bytes[i] && j.data[2] == bytes[i] && j.data[5] == bytes[i]);
@@ -208,6 +213,26 @@ static int check_status_encoding(void)
     CAN_Frame ping = AppCan_EncodeStatus(status, false);
     CHECK(event.id == 100 && event.dlc == 8 && !memcmp(event.data, expected, 8));
     CHECK(ping.id == 101 && ping.dlc == 8 && !memcmp(ping.data, expected, 8));
+
+    /* A finger failure carries no DXL detail, even after a torque-off fallback. */
+    status = (HandStatus){
+        .state = HAND_STATE_HALTED,
+        .errorCode = HAND_ERROR_CONTROL_INVALID,
+        .dxlDetail = HAND_DETAIL_NONE,
+        .stopFlags = HAND_STOP_ZERO_ATTEMPTED | HAND_STOP_ZERO_SENT |
+                     HAND_STOP_FALLBACK_USED | HAND_STOP_TORQUE_OFF_MASK
+    };
+    const uint8_t controlError[8] = {3, 2, 4, 0, 0, 0, 0xff, 0x17};
+    event = AppCan_EncodeStatus(status, true);
+    ping = AppCan_EncodeStatus(status, false);
+    CHECK(event.id == 100 && event.dlc == 8 && !memcmp(event.data, controlError, 8));
+    CHECK(ping.id == 101 && ping.dlc == 8 && !memcmp(ping.data, controlError, 8));
+
+    const uint8_t fingerState[8] = {1, 1, 1, 128, 5, 0, 0, 0};
+    CAN_Frame finger = AppCan_EncodeFinger(1, (HandFingerState){
+        .mode = FINGER_POS_CTRL, .completed = true, .maxStall = 0.5f, .warningMask = 5
+    });
+    CHECK(finger.id == 102 && finger.dlc == 8 && !memcmp(finger.data, fingerState, 8));
     return 0;
 }
 
