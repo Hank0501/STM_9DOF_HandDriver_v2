@@ -20,7 +20,8 @@ static uint32_t lastId;
 static CAN_Frame diagFrame, lastFrame;
 static bool haveFrame, bootFault, diagnosticStarted, busOff, rxOverrun;
 static unsigned quietCalls;
-static unsigned recoveryPulses, haltedLedWrites;
+static unsigned recoveryLedWrites, haltedLedWrites;
+static bool recoveryLedOn;
 
 static void tick(void)
 {
@@ -31,6 +32,9 @@ static void tick(void)
 
 static void check_current(const uint8_t *tx, uint16_t size)
 {
+    /* After bus recovery, PD11 must stay on through the first fresh write. */
+    if (recoveryLedOn != (hand_control.status.state == HAND_STATE_DEGRADED))
+        f.orderingFault = true;
     if (!readDone || size != 41 || tx[4] != 254 || dxl_u16(tx + 10) != 2 ||
         dxl_u16(tx + 39) != updateCRC(0, tx, 39))
         f.orderingFault = true;
@@ -141,11 +145,12 @@ void Board_StopIO(void)
     stoppingHand = true;
 }
 
-void Board_TriggerRecoveryLed(void)
+void Board_SetRecoveryLed(bool on)
 {
-    if (hand_control.status.state != HAND_STATE_DEGRADED || !hand_control.dxlComm.recoveryPending)
+    if (hand_control.status.state != (on ? HAND_STATE_DEGRADED : HAND_STATE_RUNNING) || on == recoveryLedOn)
         f.orderingFault = true;
-    ++recoveryPulses;
+    recoveryLedOn = on;
+    ++recoveryLedWrites;
 }
 
 void Board_SetHaltedLeds(void)
@@ -175,7 +180,7 @@ int main(void)
     App_Init();
     if (bootFault) {
         CHECK(stage == 7 && !f.orderingFault && diagnosticStarted && !sent);
-        CHECK(haltedLedWrites == 1 && !recoveryPulses);
+        CHECK(haltedLedWrites == 1 && !recoveryLedWrites);
         CHECK(health->started && health->faultEventPending && health->faultDetail == CAN_DETAIL_NONE);
         CHECK(hand_control.status.state == HAND_STATE_HALTED && hand_control.startupMotorId == 4);
         CHECK(!zeroWrites && !writes && stops == 1 && hand_control.stop.torqueOffMask == 503);
@@ -230,7 +235,7 @@ int main(void)
     CHECK(writes == 2 && sent == 4);
     App_Poll();
     CHECK(sent == 5 && !f.orderingFault);
-    CHECK(!recoveryPulses && !haltedLedWrites);
+    CHECK(!recoveryLedWrites && !haltedLedWrites);
     CHECK(!health->txWaiting);
 #if defined(TEST_CAN_PRESSURE)
     mailboxBusy = true;
@@ -265,7 +270,7 @@ int main(void)
     App_Poll();
     CHECK(writes == 2 && zeroWrites == 1 && sent == 5 && hand_control.status.state == HAND_STATE_HALTED);
     CHECK(hand_control.status.errorCode == HAND_ERROR_CAN_BUS_OFF && !f.orderingFault);
-    CHECK(haltedLedWrites == 1 && !recoveryPulses);
+    CHECK(haltedLedWrites == 1 && !recoveryLedWrites);
     CHECK(health->faultDetail == CAN_DETAIL_NONE && health->faultEventPending);
     return 0;
 #elif defined(TEST_CAN_RX_IRQ) || defined(TEST_CAN_RX_OVERRUN)
@@ -292,7 +297,7 @@ int main(void)
     tick();
     App_Poll();
     CHECK(writes == 2 && !hand_control.dxlComm.recoveryPending && zeroWrites == 1);
-    CHECK(haltedLedWrites == 1 && !recoveryPulses);
+    CHECK(haltedLedWrites == 1 && !recoveryLedWrites);
     CHECK(health->faultDetail == CAN_DETAIL_NONE);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_SERVO_READ && lastFrame.data[5] == 13);
@@ -304,30 +309,30 @@ int main(void)
         tick();
         App_Poll();
         CHECK(hand_control.dxlComm.recoveryPending && !quietCalls && writes == 2);
-        CHECK(recoveryPulses == 1 && !haltedLedWrites);
+        CHECK(recoveryLedOn && recoveryLedWrites == 1 && !haltedLedWrites);
         CHECK(App_OnCanRx(&ping));
         f.now += 500;
         App_Poll();
         CHECK(sent == 5 && hand_control.dxlComm.quietUs >= 500);
-        CHECK(recoveryPulses == 1 && !haltedLedWrites);
+        CHECK(recoveryLedOn && recoveryLedWrites == 1 && !haltedLedWrites);
         corrupt = false;
         tick();
         App_Poll();
         CHECK(writes == 3 && hand_control.dxlComm.recoveryCount == 1 && !quietCalls);
-        CHECK(recoveryPulses == 1 && !haltedLedWrites);
+        CHECK(!recoveryLedOn && recoveryLedWrites == 2 && !haltedLedWrites);
         App_Poll();
         CHECK(sent == 6 && lastId == 101 && lastFrame.data[3] == 9 && lastFrame.data[0] == 0);
         corrupt = true;
         tick();
         App_Poll();
         CHECK(hand_control.dxlComm.recoveryPending && writes == 3 && !quietCalls);
-        CHECK(recoveryPulses == 2 && !haltedLedWrites);
+        CHECK(recoveryLedOn && recoveryLedWrites == 3 && !haltedLedWrites);
         tick();
         App_Poll();
         HandErrorCode expected = HAND_ERROR_DXL_CONSECUTIVE;
         if (HAND_DXL_MAX_CONSECUTIVE_ERRORS == 2) {
             CHECK(hand_control.dxlComm.recoveryPending && hand_control.dxlComm.consecutiveErrors == 2);
-            CHECK(recoveryPulses == 3 && !haltedLedWrites);
+            CHECK(recoveryLedOn && recoveryLedWrites == 3 && !haltedLedWrites);
             CHECK(writes == 3 && sent == 6 && !zeroWrites && !quietCalls);
             /* Two missed reads leave too little time for the next tick.
              * Poll at the age boundary without injecting a third error. */
@@ -337,7 +342,8 @@ int main(void)
         }
         CHECK(lastId == 100 && lastFrame.data[0] == HAND_STATE_HALTED && lastFrame.data[5] == 13);
         CHECK(dxl_u16(lastFrame.data+1) == expected && lastFrame.data[3] == 9);
-        CHECK(haltedLedWrites == 1 && recoveryPulses == 1 + HAND_DXL_MAX_CONSECUTIVE_ERRORS);
+        /* A fatal step or stale feedback goes straight to all LEDs on. */
+        CHECK(haltedLedWrites == 1 && recoveryLedOn && recoveryLedWrites == 3);
         CHECK(sent == 7 && writes == 3 && zeroWrites == 1 && quietCalls == 1 && !f.orderingFault);
         CHECK(hand_control.dxlComm.windowErrors == 3 && hand_control.stop.zeroCurrentMask == 511);
         return 0;
@@ -414,7 +420,7 @@ int main(void)
         CHECK(dxl_u16(lastFrame.data+3) == hand_control.status.warningFlags);
     }
     CHECK(sent == 10 && writes == 2 && zeroWrites == 1 && !stops && !f.orderingFault);
-    CHECK(haltedLedWrites == 1 && !recoveryPulses);
+    CHECK(haltedLedWrites == 1 && !recoveryLedWrites);
     CHECK(health->faultDetail == CAN_DETAIL_TX_SUBMIT_FAILED && health->invalidFrameCount == 1);
     CHECK(enabled_mask() == 511 && hand_control.fault.source == HAND_FAULT_CAN_TX);
     return 0;

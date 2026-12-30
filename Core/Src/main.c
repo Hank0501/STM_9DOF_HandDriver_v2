@@ -305,11 +305,9 @@ bool Board_BusQuiet(void)
   return false;
 }
 
-void Board_TriggerRecoveryLed(void)
+void Board_SetRecoveryLed(bool on)
 {
-  /* One pulse per skipped step, with no delay in the control loop. */
-  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_11, GPIO_PIN_SET);
-  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_11, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_11, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
 void Board_SetHaltedLeds(void)

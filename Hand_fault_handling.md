@@ -44,11 +44,11 @@
 
 | 燈號 | 觸發時機 | 判讀方式 |
 |---|---|---|
-| PD11 單次脈衝 | [App_Poll()](My_App/app.c#L170) 收到 `HAND_STEP_SKIPPED` | [Board_TriggerRecoveryLed()](Core/Src/main.c#L308) 將 PD11 拉高後立即拉低。每次獲准略過控制只觸發一次，等待期間與復原成功時都不重複觸發。 |
-| 四燈恆亮 | [halt_on_fault()](My_App/app.c#L232) 完成 `Hand_StopOnFault()` | [Board_SetHaltedLeds()](Core/Src/main.c#L315) 先點亮四燈，再處理診斷 CAN。此時已進入 `HALTED`，馬達是否確認停機仍須查 `status.stopFlags`。 |
-| 四燈快閃 | [Error_Handler()](Core/Src/main.c#L398) | 進入無限迴圈並反覆切換四腳。若故障發生在 GPIO 初始化之前，可能看不到閃爍。 |
+| 僅 PD11 亮 | [App_Poll()](My_App/app.c#L167) 比較 `Hand_Step()` 前後的 `status.state` | 進入 `DEGRADED` 時呼叫 [Board_SetRecoveryLed(true)](Core/Src/main.c#L308)。等待復原或連續略過控制時持續亮，回到 `RUNNING` 才呼叫 `Board_SetRecoveryLed(false)`。 |
+| 四燈恆亮 | [halt_on_fault()](My_App/app.c#L236) 完成 `Hand_StopOnFault()` | [Board_SetHaltedLeds()](Core/Src/main.c#L313) 先點亮四燈，再處理診斷 CAN。此時已進入 `HALTED`，馬達是否確認停機仍須查 `status.stopFlags`。 |
+| 四燈快閃 | [Error_Handler()](Core/Src/main.c#L396) | 進入無限迴圈並反覆切換四腳。若故障發生在 GPIO 初始化之前，可能看不到閃爍。 |
 
-PD11 的脈衝只標示開始等待復原，寬度不代表復原耗時。程式不延長亮燈時間，請用[示波器或邏輯分析儀量測](tests/XM430_faults.md#led-量測)。若讀取失敗直接觸發停機，該輪不會先發出復原脈衝。
+**為何不用 `recoveryPending` 控制 PD11？** [匯流排復原成功](My_Hand/hand_fault.c#L161) 就會清除 `recoveryPending`，此時整手仍是 `DEGRADED`。直到新回授、運算、電流寫入與時限檢查都通過，[Hand_Step()](My_Hand/hand_control.c#L127) 才切回 `RUNNING`。若復原失敗而停機，PD11 保持亮，進入 `HALTED` 時其餘三燈一起亮。亮燈時間隨實際復原進度而定，可用[示波器或邏輯分析儀量測](tests/XM430_faults.md#led-量測)。
 
 ## 繼續運行
 
@@ -60,7 +60,7 @@ PD11 的脈衝只標示開始等待復原，寬度不代表復原耗時。程式
 |---|---|---|
 | 未支援的 CAN ID | [AppCan_ProcessFrame()](My_App/app_can.c#L36) 忽略大於 15 的 ID | 不設定警告，不增加無效幀計數。 |
 | 已支援的 ID，DLC 不符 | 同一函式在解碼前丟棄該幀，不套用命令 | `app_can.health.invalidFrameCount` 加一，`status.warningFlags` 加上 `0x20`。 |
-| 一般 TX 佇列放不下回覆 | [enqueue()](My_App/app_can.c#L26) 逐幀計數，[App_Poll()](My_App/app.c#L189) 記錄警告 | `app_can.health.txDropCount` 增加，`status.warningFlags` 加上 `0x10`。若既有待送幀持續 100 ms 無法提交，另觸發 `0x0502` 停機。 |
+| 一般 TX 佇列放不下回覆 | [enqueue()](My_App/app_can.c#L26) 逐幀計數，[App_Poll()](My_App/app.c#L193) 記錄警告 | `app_can.health.txDropCount` 增加，`status.warningFlags` 加上 `0x10`。若既有待送幀持續 100 ms 無法提交，另觸發 `0x0502` 停機。 |
 | 單一關節的軌跡佇列滿 | [Finger_QueuePoint()](My_Finger/finger_runtime.c#L122) 拒絕新軌跡點 | 該關節 `warning_code[j]` 的 bit 0 與整手 `status.warningFlags` 的 bit 7（[`HAND_WARN_FINGER`](#整手與關節警告)）都設為 1，控制照常執行。 |
 
 警告會累積。同一個警告位元也可能伴隨停機，例如 CRC 發生時先記 `0x01`，接著才判斷能否略過。清除方式見[整手與關節警告](#整手與關節警告)。
@@ -82,12 +82,12 @@ PD11 的脈衝只標示開始等待復原，寬度不代表復原耗時。程式
 |---|---|---|
 | 1. 上一輪成功寫入 | [Hand_Step()](My_Hand/hand_control.c#L129) 記下寫入時間與九軸最大絕對命令電流，呼叫 [Hand_ModesAllowed()](My_Hand/hand_fault.c#L98) | `lastOutputUs`、`previousPeakMa` 與 `previousAllowed`。第一輪成功寫入前，`previousAllowed` 為 false。 |
 | 2. 本輪讀取失敗 | [Hand_OnReadError()](My_Hand/hand_fault.c#L167) 複製 `readDiag`，更新警告和計數，依[下方條件](#hand_policy-如何影響復原)判斷 | 可略過才設 `dxlComm.recoveryPending = true`、`status.state = DEGRADED`，立即取樣一次。 |
-| 3. 等待下一拍 | [App_Poll()](My_App/app.c#L176) 在沒有到期控制工作時反覆呼叫 [Hand_MonitorDxlRecovery()](My_Hand/hand_fault.c#L130) | 每次只取樣一次。追蹤 `quietUs` 並呼叫 `stale()`，資料或輸出過舊就鎖定 `0x0203`。 |
+| 3. 等待下一拍 | [App_Poll()](My_App/app.c#L180) 在沒有到期控制工作時反覆呼叫 [Hand_MonitorDxlRecovery()](My_Hand/hand_fault.c#L130) | 每次只取樣一次。追蹤 `quietUs` 並呼叫 `stale()`，資料或輸出過舊就鎖定 `0x0203`。 |
 | 4. 下一拍開始 | [Hand_Step()](My_Hand/hand_control.c#L76) 收緊讀寫期限，呼叫 [Hand_TryRecoverDxlBus()](My_Hand/hand_fault.c#L148) 再取樣，符合條件才呼叫 `DXL_RecoverBus()` | 匯流排復原成功就清除 `recoveryPending`。此刻尚未讀取新回授，仍為 `DEGRADED`。 |
 | 5. 讀取並套用新回授 | [Hand_ReadFeedback()](My_Hand/hand_xm430.c#L177) 成功後，[Hand_RecordFeedback()](My_Hand/hand_fault.c#L216) 計算實際間隔。[Hand_Compute()](My_Hand/hand_control.c#L140) 依 `consecutiveErrors` 選擇套用方式 | 仍有連續錯誤紀錄就用 [Hand_ApplyRecoveredFeedback()](My_Hand/hand_feedback.c#L32)。若讀取又失敗，回到第 2 步重新判斷。 |
 | 6. 完成本輪 | [Hand_Step()](My_Hand/hand_control.c#L111) 確認運算、[Hand_WriteCurrents()](My_Hand/hand_xm430.c#L219) 和時限檢查都成功 | `consecutiveErrors` 歸零、`recoveryCount` 加一、`warningFlags` 加上 `0x08`，回到 `RUNNING`。 |
 
-**等待時 CAN 怎麼辦？** 當輪的 `App_Poll()` 收到 `HAND_STEP_SKIPPED` 後，先在 PD11 發出一個脈衝再返回。接下來只要 `recoveryPending` 仍為 true，空檔就用來觀察匯流排。CAN RX 中斷仍可把幀放入佇列，前景暫緩解碼、產生回報與一般 TX，仍會檢查致命故障。成功恢復後，等下一次沒有控制工作的輪詢再處理積存的幀。
+**等待時 CAN 怎麼辦？** 當輪的 `App_Poll()` 收到 `HAND_STEP_SKIPPED` 後，讓 PD11 保持亮起並返回。接下來只要 `recoveryPending` 仍為 true，空檔就用來觀察匯流排。CAN RX 中斷仍可把幀放入佇列，前景暫緩解碼、產生回報與一般 TX，仍會檢查致命故障。成功恢復後，等下一次沒有控制工作的輪詢再處理積存的幀。
 
 **為何下一拍還要再取樣？** [Board_SampleBusQuiet()](Core/Src/main.c#L276) 先確認 UART 與 DMA 已空閒，再檢查殘留資料、接收錯誤和傳送完成旗標。若有未讀的 byte，就讀掉並回報不安靜。`Hand_MonitorDxlRecovery()` 清除 `quietObserved` 並將 `quietUs` 歸零，下一次觀察到安靜才重設 `quietSinceUs`。TIM6 只通知下一拍到了，無法保證最後一次輪詢之後沒有遲到的資料。
 
@@ -172,7 +172,7 @@ PD11 的脈衝只標示開始等待復原，寬度不代表復原耗時。程式
 
 `pendingIrqFault` 和 `fault.source` 共用 `HandFaultSource` 型別，寫入者和有效時機不同。
 
-- **中斷記錄待處理事件。** [CAN RX callback](Core/Src/main.c#L341) 遇到 FIFO 溢位、取幀失敗或軟體 RX 佇列放不下時，經 `App_OnCanRxFault(detail)` 先在 `app_can.health.faultDetail` 記錄[接收故障明細](#can-通訊狀態與故障明細)，再將 `pendingIrqFault` 設為 `HAND_FAULT_CAN_RX`，並停用 RX 通知。UART 中斷走另一條路，經 `DXL_OnUartError()` 累積到 `bus->uartError`。
+- **中斷記錄待處理事件。** [CAN RX callback](Core/Src/main.c#L339) 遇到 FIFO 溢位、取幀失敗或軟體 RX 佇列放不下時，經 `App_OnCanRxFault(detail)` 先在 `app_can.health.faultDetail` 記錄[接收故障明細](#can-通訊狀態與故障明細)，再將 `pendingIrqFault` 設為 `HAND_FAULT_CAN_RX`，並停用 RX 通知。UART 中斷走另一條路，經 `DXL_OnUartError()` 累積到 `bus->uartError`。
 - **前景正式鎖定。** [Hand_CheckAndLatchFaults()](My_Hand/hand_fault.c#L229) 先處理 `pendingIrqFault`，再處理 DXL 的 `uartError`，最後回傳 `fault.source != HAND_FAULT_NONE`。即使沒有新中斷，先前已鎖定的 Finger 或 DXL 故障也會讓它回傳 `true`。
 - **分開的原因。** 若中斷直接先寫 `fault.source`，`latch()` 會認為已有故障而拒絕補齊 `errorCode`、`dxlDiag` 和 `STOPPING`。`pendingIrqFault` 宣告為 `volatile`，供前景讀取中斷更新的值。正式故障紀錄由前景統一寫入。目前 `pendingIrqFault` 是單一旗標，輪詢後不清除，沒有事件佇列或計數功能。
 
@@ -180,17 +180,17 @@ PD11 的脈衝只標示開始等待復原，寬度不代表復原耗時。程式
 
 ### 誰在故障後呼叫停機
 
-**由 `App_Init()` 或 `App_Poll()` 呼叫 [halt_on_fault()](My_App/app.c#L225) 執行停機。** [latch()](My_Hand/hand_fault.c#L70) 記錄首次致命故障並把 `status.state` 設為 `STOPPING`，隨即返回呼叫端。實際呼叫與回傳順序見[寫入電流超限案例](#寫入電流超限)。
+**由 `App_Init()` 或 `App_Poll()` 呼叫 [halt_on_fault()](My_App/app.c#L229) 執行停機。** [latch()](My_Hand/hand_fault.c#L70) 記錄首次致命故障並把 `status.state` 設為 `STOPPING`，隨即返回呼叫端。實際呼叫與回傳順序見[寫入電流超限案例](#寫入電流超限)。
 
 | App 當時在執行什麼 | 進入停機的條件 |
 |---|---|
 | [App_Init() 初始化](My_App/app.c#L53) | `Hand_Attach()`、`Hand_Prepare()`、`Hand_Enable()` 或 `Hand_ReadInitialFeedback()` 回傳 `false`。若是板端 CAN 或排程計時器啟動失敗，App 先呼叫 `Hand_Fail()`，再呼叫 `halt_on_fault()`。 |
 | [App_Poll() 一般輪詢開頭](My_App/app.c#L146) | 先用 `Board_CanBusOff()` 檢查 Bus-off（`0x0503`），再用 `Board_CanRxOverrun()` 檢查 RX FIFO 溢位（`0x0501`）。任一成立就呼叫 `Hand_Fail()`。接著 `Hand_CheckAndLatchFaults()` 回傳 `true` 就停機。 |
-| [App_Poll() 控制週期到期](My_App/app.c#L165) | `Hand_Step()` 回傳 `HAND_STEP_FATAL` 就停機。若回傳 `HAND_STEP_SKIPPED`，PD11 發出一次脈衝後返回，後續走通訊復原。 |
-| [App_Poll() 等待通訊復原](My_App/app.c#L176) | `Hand_IsControlDue()` 回傳 `false` 且 `dxlComm.recoveryPending == true` 時，呼叫一次 `Hand_MonitorDxlRecovery()`。隨後再查 `Hand_CheckAndLatchFaults()`，回傳 `true` 就在本次輪詢停機。否則直接返回，暫緩一般 CAN 收發。 |
-| [App_Poll() 一般 CAN 收發結尾](My_App/app.c#L199) | `Board_Send()` 提交失敗，或 TX 佇列仍有待送幀且連續 100 ms 未成功提交，會由 `fail_can_tx()` 鎖定 `0x0502`。最後一次 `Hand_CheckAndLatchFaults()` 回傳 `true` 就停機。單次 TX 入列失敗只記警告。 |
+| [App_Poll() 控制週期到期](My_App/app.c#L165) | `Hand_Step()` 回傳 `HAND_STEP_FATAL` 就停機。若回傳 `HAND_STEP_SKIPPED`，整手維持在 `DEGRADED`，PD11 持續亮到恢復正常控制或轉入四燈恆亮。 |
+| [App_Poll() 等待通訊復原](My_App/app.c#L180) | `Hand_IsControlDue()` 回傳 `false` 且 `dxlComm.recoveryPending == true` 時，呼叫一次 `Hand_MonitorDxlRecovery()`。隨後再查 `Hand_CheckAndLatchFaults()`，回傳 `true` 就在本次輪詢停機。否則直接返回，暫緩一般 CAN 收發。 |
+| [App_Poll() 一般 CAN 收發結尾](My_App/app.c#L203) | `Board_Send()` 提交失敗，或 TX 佇列仍有待送幀且連續 100 ms 未成功提交，會由 `fail_can_tx()` 鎖定 `0x0502`。最後一次 `Hand_CheckAndLatchFaults()` 回傳 `true` 就停機。單次 TX 入列失敗只記警告。 |
 
-**一般輪詢如何判斷該停機？** 若已是 [`HALTED`](My_App/app.c#L142)，`App_Poll()` 只執行 `service_halted_can()`，不會重複停機。其餘狀態下，[Hand_CheckAndLatchFaults()](My_Hand/hand_fault.c#L229) 先處理 `pendingIrqFault`（CAN RX，`0x0501`），再檢查 DXL 的 `uartError`（`0x0206`）。只要 `fault.source != HAND_FAULT_NONE` 就回傳 `true`，包括先前已鎖定的故障。若在 [CAN 回報迴圈](My_App/app.c#L192) 查到故障，該處會先退出本次輪詢，下一次 `App_Poll()` 才在開頭呼叫 `halt_on_fault()`。
+**一般輪詢如何判斷該停機？** 若已是 [`HALTED`](My_App/app.c#L142)，`App_Poll()` 只執行 `service_halted_can()`，不會重複停機。其餘狀態下，[Hand_CheckAndLatchFaults()](My_Hand/hand_fault.c#L229) 先處理 `pendingIrqFault`（CAN RX，`0x0501`），再檢查 DXL 的 `uartError`（`0x0206`）。只要 `fault.source != HAND_FAULT_NONE` 就回傳 `true`，包括先前已鎖定的故障。若在 [CAN 回報迴圈](My_App/app.c#L196) 查到故障，該處會先退出本次輪詢，下一次 `App_Poll()` 才在開頭呼叫 `halt_on_fault()`。
 
 #### Hand_MonitorDxlRecovery() 觀察什麼，何時會停機？
 
@@ -200,16 +200,16 @@ PD11 的脈衝只標示開始等待復原，寬度不代表復原耗時。程式
 2. **取樣一次匯流排。** 透過 `sampleQuiet` 呼叫 [Board_SampleBusQuiet()](Core/Src/main.c#L276)。若取樣結果為不安靜（例如 UART 或 DMA 仍忙、有遲到的資料），就把 `quietObserved` 設為 `false`、`quietUs` 歸零。首次觀察到安靜時記下 `quietSinceUs`，後續以 `quietUs = now - quietSinceUs` 計算連續安靜時間。這一步不會等待，也不會呼叫 `DXL_RecoverBus()`。
 3. **檢查回授與輸出是否過舊。** 無論匯流排是否安靜，[stale()](My_Hand/hand_fault.c#L119) 都會計算距離上次有效回授（`lastValidFeedbackUs`）和上次成功輸出（`lastOutputUs`）各過了多久。任一間隔 **達到 4300 µs**（`HAND_DXL_MAX_STALE_US` 預設值），就鎖定 `0x0203`。重新計算安靜時間不會延長這個期限。
 
-**為何觀察後還要再查一次？** `Hand_MonitorDxlRecovery()` 回傳型別是 `void`。即使取樣前沒有故障，`stale()` 也可能在這次觀察中鎖定 `0x0203`。因此 [App_Poll()](My_App/app.c#L178) 隨即再呼叫 `Hand_CheckAndLatchFaults()`，確認有故障就呼叫 `halt_on_fault()`，無須等下一拍。可對照[等待期間過期的測試](tests/test_app.c#L329)。
+**為何觀察後還要再查一次？** `Hand_MonitorDxlRecovery()` 回傳型別是 `void`。即使取樣前沒有故障，`stale()` 也可能在這次觀察中鎖定 `0x0203`。因此 [App_Poll()](My_App/app.c#L182) 隨即再呼叫 `Hand_CheckAndLatchFaults()`，確認有故障就呼叫 `halt_on_fault()`，無須等下一拍。可對照[等待期間過期的測試](tests/test_app.c#L334)。
 
 等待期間 `quietUs` 未滿 **300 µs**（`HAND_DXL_QUIET_US` 預設值）本身不會觸發停機。到了下一拍，[Hand_TryRecoverDxlBus()](My_Hand/hand_fault.c#L148) 會再觀察一次。若未鎖定其他故障，但安靜時間仍不足、控制模式不允許復原，或 `DXL_RecoverBus()` 失敗，才鎖定 `0x0204`，由 [Hand_Step()](My_Hand/hand_control.c#L89) 回傳 `HAND_STEP_FATAL`，再由 `App_Poll()` 呼叫 `halt_on_fault()`。
 
 ### 停機流程與確認結果
 
-[halt_on_fault()](My_App/app.c#L225) 在前景依序完成三件事。
+[halt_on_fault()](My_App/app.c#L229) 在前景依序完成三件事。
 
 1. **停止正常排程。** [Board_StopIO()](Core/Src/main.c#L267) 停用 TIM6、TIM7 排程中斷與一般 CAN 接收通知，取消待送 Mailbox，保留 DXL 計時與 UART、DMA 中斷。如果先鎖定的故障與 CAN RX／TX 無關，清掉同時到達的 CAN 接收故障明細。
-2. **嘗試停機並記錄確認結果。** [Hand_StopOnFault()](My_Hand/hand_fault.c#L248) 呼叫 [Hand_TryStopMotors()](My_Hand/hand_xm430.c#L286)，依下表更新 `stop`，再由 [stop_flags()](My_Hand/hand_fault.c#L239) 彙整 `status.stopFlags`。最後將 `status.state` 設為 `HALTED`。返回後，App 隨即呼叫 [Board_SetHaltedLeds()](My_App/app.c#L233) 點亮四燈。即使一顆馬達都沒有回覆也會走到這裡。
+2. **嘗試停機並記錄確認結果。** [Hand_StopOnFault()](My_Hand/hand_fault.c#L248) 呼叫 [Hand_TryStopMotors()](My_Hand/hand_xm430.c#L286)，依下表更新 `stop`，再由 [stop_flags()](My_Hand/hand_fault.c#L239) 彙整 `status.stopFlags`。最後將 `status.state` 設為 `HALTED`。返回後，App 隨即呼叫 [Board_SetHaltedLeds()](My_App/app.c#L237) 點亮四燈。即使一顆馬達都沒有回覆也會走到這裡。
 3. **準備診斷 CAN。** 若 `app_can.health.started` 為 false，嘗試 [Board_StartDiagnosticCAN()](Core/Src/main.c#L224)。啟動失敗就呼叫 `Board_Fatal()`，[進入 Error_Handler](#進入-error_handler)。若 CAN 已啟動，設定 `app_can.health.faultEventPending = true` 並立即執行一次 `service_halted_can()`。返回主迴圈後，[App_Poll()](My_App/app.c#L140) 看到 `HALTED` 就只執行 `service_halted_can()`。
 
 **第 2 步如何選擇停機方式？**
@@ -241,16 +241,16 @@ PD11 的脈衝只標示開始等待復原，寬度不代表復原耗時。程式
 
 停機時停用了一般 CAN 接收中斷通知，診斷改由前景直接讀取硬體 FIFO，不經一般 RX、TX 軟體佇列。模式切換、軌跡、力控及清警告等指令即使被讀到也不執行。
 
-例如上位機在停機後才連線，可以送出 **ID 0、DLC 0**。收到的 ID 101 與原本 ID 100 使用[相同的 8 bytes 狀態格式](#can-封包判讀)。回覆中的 `HALTED` 表示韌體已停止正常控制，還要看 `stopFlags` 才知道哪些停機動作已確認。可對照[傳送暫時無空位](tests/test_app.c#L176)及[事件送出失敗後重複 Ping](tests/test_app.c#L383)的測試。
+例如上位機在停機後才連線，可以送出 **ID 0、DLC 0**。收到的 ID 101 與原本 ID 100 使用[相同的 8 bytes 狀態格式](#can-封包判讀)。回覆中的 `HALTED` 表示韌體已停止正常控制，還要看 `stopFlags` 才知道哪些停機動作已確認。可對照[傳送暫時無空位](tests/test_app.c#L181)及[事件送出失敗後重複 Ping](tests/test_app.c#L389)的測試。
 
 ## 進入 Error_Handler
 
-[Error_Handler()](Core/Src/main.c#L398) 直接執行 `__disable_irq()`，在 `while (1)` 中反覆切換 PD11～PD14。它不返回主迴圈，不讀寫馬達，也不執行 `service_halted_can()`。這是 MCU 正在執行的程式位置，`HandRunState` 沒有對應的第六個狀態。
+[Error_Handler()](Core/Src/main.c#L396) 直接執行 `__disable_irq()`，在 `while (1)` 中反覆切換 PD11～PD14。它不返回主迴圈，不讀寫馬達，也不執行 `service_halted_can()`。這是 MCU 正在執行的程式位置，`HandRunState` 沒有對應的第六個狀態。
 
 | 如何進入 | 進入前發生了什麼 | RAM 裡還能查到什麼 |
 |---|---|---|
 | **直接進入** | [系統時鐘](Core/Src/main.c#L145)、[CAN 周邊](Core/Src/can.c#L52)、[UART](Core/Src/usart.c#L51) 等初始化失敗，或 [Board_Init()](Core/Src/main.c#L172) 無法啟動 TIM2 | 這些路徑沒有呼叫 `halt_on_fault()`。`state` 可能仍是 `INITIALIZING`，`errorCode` 可能仍為 0。不能據此認定已經停機。 |
-| **先停機再進入** | [halt_on_fault()](My_App/app.c#L232) 已完成 `Hand_StopOnFault()`，但無法啟動診斷 CAN，經 [Board_Fatal()](Core/Src/main.c#L321) 進入 | `state` 已是 `HALTED`，保留原本的 `fault`、`stop` 和 `status`。診斷 CAN 啟動失敗不會再覆寫首次故障，也不會送出 ID 100。 |
+| **先停機再進入** | [halt_on_fault()](My_App/app.c#L236) 已完成 `Hand_StopOnFault()`，但無法啟動診斷 CAN，經 [Board_Fatal()](Core/Src/main.c#L319) 進入 | `state` 已是 `HALTED`，保留原本的 `fault`、`stop` 和 `status`。診斷 CAN 啟動失敗不會再覆寫首次故障，也不會送出 ID 100。 |
 
 **如何定位？** 在 `Error_Handler()` 設中斷點，查看呼叫堆疊，先辨認是初始化函式還是 `Board_Fatal()` 呼叫它。若程式停在 [HardFault_Handler()](Core/Src/stm32f4xx_it.c#L89) 等例外處理函式，這些函式有自己的迴圈，也不會自動產生整手故障碼。
 
@@ -553,7 +553,7 @@ ID 15 不會清除 `fault`、`stop`、通訊次數或時限。`HALTED` 期間不
 
 1. 正常運轉時收到 ID 1 的模式命令，DLC 只有 1。中斷先將這一幀放入 RX 佇列。
 2. 前景的 `AppCan_ProcessFrame()` 發現至少需要 2 bytes，跳過解碼。手指的模式命令沒有更新，`invalidFrameCount` 從 0 變為 1，`warningFlags = 0x20`。
-3. 下一拍照常控制，`state = RUNNING`、`errorCode = 0`。再送 ID 15、B0 = `0x80` 後，警告歸零，計數仍為 1。可對照 [test_app.c](tests/test_app.c#L368)。
+3. 下一拍照常控制，`state = RUNNING`、`errorCode = 0`。再送 ID 15、B0 = `0x80` 後，警告歸零，計數仍為 1。可對照 [test_app.c](tests/test_app.c#L374)。
 
 **若同時有關節警告，清除結果會不同。** [回放測試](tests/test_replay.c#L240) 讓拇指第一關節的軌跡佇列滿，再送一筆 DLC 不足的命令。每一步先讀取 `status.warningFlags`，再送 ID 0 查詢。
 
@@ -566,14 +566,14 @@ ID 15 不會清除 `fault`、`stop`、通訊次數或時限。`HALTED` 期間不
 
 ### 一次 CRC 後恢復控制
 
-以 [App 復原測試](tests/test_app.c#L301) 為例，已成功寫入過電流，三指模式、電流與收發狀態都符合資格。這時收到一筆長度正確但 CRC 錯誤的 Fast 群讀回覆。
+以 [App 復原測試](tests/test_app.c#L306) 為例，已成功寫入過電流，三指模式、電流與收發狀態都符合資格。這時收到一筆長度正確但 CRC 錯誤的 Fast 群讀回覆。
 
 | 時點 | 這一步看見什麼 | 控制與 CAN 的結果 |
 |---|---|---|
 | 第 N 輪讀取失敗 | `lastErrorDiag.result = DXL_ERR_CRC`，`consecutiveErrors = 1`，`warningFlags = 0x01` | 進入 `DEGRADED`，`recoveryPending = true`，`fault.source = HAND_FAULT_NONE`。本輪寫入次數不變。 |
 | 上位機送 Ping | 模擬時鐘經過 500 µs，`Hand_MonitorDxlRecovery()` 觀察到 `quietUs >= 500` | Ping 留在 RX 佇列，尚未回覆。 |
-| 第 N+1 輪開始 | 最後取樣仍安靜，`DXL_RecoverBus()` 回傳 `DXL_OK`。`recoveryPending = false`，`consecutiveErrors` 仍為 1 | 可以重新讀取。此時若再出錯，尚未算作復原成功。 |
-| 新回授、運算與寫入都成功 | `recoveryCount` 加一，`consecutiveErrors = 0`，`windowErrors` 仍為 1，`warningFlags = 0x09` | 回到 `RUNNING`，只送出一次新的正常電流命令。 |
+| 第 N+1 輪開始 | 最後取樣仍安靜，`DXL_RecoverBus()` 回傳 `DXL_OK`。`recoveryPending = false`，`consecutiveErrors` 仍為 1 | 可以重新讀取，PD11 仍亮。此時若再出錯，尚未算作復原成功。 |
+| 新回授、運算與寫入都成功 | `recoveryCount` 加一，`consecutiveErrors = 0`，`windowErrors` 仍為 1，`warningFlags = 0x09` | 回到 `RUNNING`，PD11 熄滅。只送出一次新的正常電流命令。 |
 | 下一次空檔 | `App_Poll()` 取出先前的 Ping | ID 101 回覆 `00 00 00 09 00 00 00 00`。B0 為 0，B3 的 `0x09` 同時保留 CRC 與復原紀錄。 |
 
 [另一組回授測試](tests/test_recovery.c#L101) 在等待期間模擬遲到資料。先看到 `quietUs = 0`，下次取樣才重新起算。復原後的實際 `sampleUs` 介於 3400 和 3420 µs 之間，測試也檢查關節速度差分用了這個間隔，觀測器的 `est_z3` 已歸零。
@@ -585,11 +585,11 @@ ID 15 不會清除 `fault`、`stop`、通訊次數或時限。`HALTED` 期間不
 | 改變哪個條件 | 依序發生什麼事 | 最先鎖定的主碼 |
 |---|---|---|
 | [開機設定前試讀](tests/test_control.c#L223) | `Hand_Prepare()` 測試群組 → CRC 失敗 → 尚未進入正常控制，不走 `Hand_OnReadError()` | `0x0101` 初始化失敗 |
-| [關閉容錯](tests/test_app.c#L290) | `HAND_DXL_MODE_MASK = 0` → 上一輪無沿用資格 → 第一筆 CRC 即停機 | `0x0206` 讀取失敗 |
+| [關閉容錯](tests/test_app.c#L295) | `HAND_DXL_MODE_MASK = 0` → 上一輪無沿用資格 → 第一筆 CRC 即停機 | `0x0206` 讀取失敗 |
 | [上一輪電流不同](tests/test_recovery.c#L64) | 模擬馬達允許該輸出。−500 mA 時可略過一次 → 恢復後成功送出 501 mA → `previousAllowed = false` → 下一次 CRC 停機 | `0x0206`，並未觸發馬達電流限制 |
 | [只容許連續一次](tests/test_recovery.c#L141) | 第一次略過 → 匯流排復原 → 新讀取仍有 CRC → `consecutiveErrors = 2`，超過 1 | `0x0201` 連續超限 |
 | [一秒內反覆失敗](tests/test_recovery.c#L123) | 前四次 CRC 後各完成一輪正常控制 → 連續次數歸零，窗口仍累計 → 第五次 CRC | `0x0202` 窗口超限 |
-| [容許連續兩次](tests/test_app.c#L320) | 兩次 CRC 都獲准略過 → 尚未到第三次讀取 → 前景在 `lastValidFeedbackUs + 4300` 取樣，`stale()` 成立 | `0x0203` 過舊，細碼仍為 13 |
+| [容許連續兩次](tests/test_app.c#L325) | 兩次 CRC 都獲准略過 → 尚未到第三次讀取 → 前景在 `lastValidFeedbackUs + 4300` 取樣，`stale()` 成立 | `0x0203` 過舊，細碼仍為 13 |
 | [下一拍仍有資料](tests/test_recovery.c#L162) | 第一次略過 → 下一拍最後取樣不安靜 → `quietUs = 0` → 未達 300 µs，無法復原 | `0x0204` 復原失敗，細碼 21 |
 | [DMA 未正常停收](tests/test_recovery.c#L176) | 主結果為 CRC → `readDiag.rxStopResult = DXL_ERR_DMA_STOP` → 即使次數未超限也禁止略過 | `0x0206`，另查 `rxStopResult` |
 
@@ -616,7 +616,7 @@ App_Poll()
     呼叫 halt_on_fault()
 ```
 
-這裡 [Hand_Fail()](My_Hand/hand_fault.c#L85) 回傳型別是 `void`。`latch()` 的 `true` 只表示這次成功記下首筆故障。[on_time()](My_Hand/hand_control.c#L35) 讀到已鎖定的故障才回傳 `false`，最後 [App_Poll()](My_App/app.c#L167) 依 `HAND_STEP_FATAL` 決定停機。
+這裡 [Hand_Fail()](My_Hand/hand_fault.c#L85) 回傳型別是 `void`。`latch()` 的 `true` 只表示這次成功記下首筆故障。[on_time()](My_Hand/hand_control.c#L35) 讀到已鎖定的故障才回傳 `false`，最後 [App_Poll()](My_App/app.c#L168) 依 `HAND_STEP_FATAL` 決定停機。
 
 此時 `fault.source = HAND_FAULT_WRITE`，`errorCode = 0x0302`，細碼為 23。若停機時連零電流群寫也回報 `DXL_ERR_LIMIT`，則 `stop.zeroCurrentSent = false`，轉向關扭矩。原始錯誤仍為 `0x0302`，見[停機備援測試](tests/test_control.c#L203)。
 
@@ -640,7 +640,7 @@ App_Poll()
 
 ### 開機找不到馬達 ID 4
 
-1. 在 [App 開機故障測試](tests/test_app.c#L168) 中，`Hand_Prepare()` 逐顆檢查到 ID 4 時逾時，`startupMotorId = 4`。這時還未進入正常控制，`fault.source = HAND_FAULT_INIT`、`errorCode = 0x0101`、`dxlDetail = 7`。
+1. 在 [App 開機故障測試](tests/test_app.c#L173) 中，`Hand_Prepare()` 逐顆檢查到 ID 4 時逾時，`startupMotorId = 4`。這時還未進入正常控制，`fault.source = HAND_FAULT_INIT`、`errorCode = 0x0101`、`dxlDetail = 7`。
 2. `App_Init()` 收到失敗，呼叫 `halt_on_fault()`。因為 `controlReady = false`，跳過零電流群寫，直接嘗試關扭矩。讀回遮罩為 `0x01F7`，唯獨 bit 3 缺少確認。
 3. 一般 CAN 尚未啟動，改由 `Board_StartDiagnosticCAN()` 啟動。Mailbox 忙碌時 `faultEventPending = true`，有空位後才嘗試送出 ID 100，依編碼可得 `03 01 01 00 00 07 F7 01`。
 4. 後續 Ping 仍可取得 ID 101。這表示診斷程式在運作，ID 4 的扭矩狀態仍未確認。
@@ -649,10 +649,10 @@ App_Poll()
 
 | 情境 | 第一個線索 | 前景判斷與停機結果 |
 |---|---|---|
-| [RX 佇列滿](tests/test_app.c#L271) | 中斷先寫 `app_can.health.faultDetail = 2` 和 `pendingIrqFault = HAND_FAULT_CAN_RX`。此刻 `fault.source` 仍可能是 `HAND_FAULT_NONE`。 | 前景鎖定 `0x0501` → 停用正常收發 → 診斷改從硬體 FIFO 取 Ping。ID 100 的 B5 仍為 0。 |
-| [TX 佇列滿且 Mailbox 一直忙碌](tests/test_app.c#L235) | 新回覆入列失敗，`txDropCount` 加一、警告 `0x10`，控制繼續。 | 已有待送幀連續 100 ms 無法提交 → 鎖定 `0x0502`、明細 5 → Mailbox 有空位才嘗試送事件。 |
-| [一般 TX 直接提交失敗](tests/test_app.c#L383) | `Board_Send()` 回傳 false。 | 立即鎖定 `0x0502`、明細 4。若 ID 100 的提交也失敗，該事件不再重送。之後 Mailbox 恢復仍可回覆 Ping。 |
-| [Bus-off 與 RX 錯誤同時待處理](tests/test_app.c#L261) | `App_Poll()` 先檢查到 Bus-off，再查看中斷紀錄。 | `0x0503` 先鎖定，停機後 `faultDetail = 0`。Bus-off 期間 `service_halted_can()` 直接返回，`faultEventPending` 保留。 |
+| [RX 佇列滿](tests/test_app.c#L276) | 中斷先寫 `app_can.health.faultDetail = 2` 和 `pendingIrqFault = HAND_FAULT_CAN_RX`。此刻 `fault.source` 仍可能是 `HAND_FAULT_NONE`。 | 前景鎖定 `0x0501` → 停用正常收發 → 診斷改從硬體 FIFO 取 Ping。ID 100 的 B5 仍為 0。 |
+| [TX 佇列滿且 Mailbox 一直忙碌](tests/test_app.c#L240) | 新回覆入列失敗，`txDropCount` 加一、警告 `0x10`，控制繼續。 | 已有待送幀連續 100 ms 無法提交 → 鎖定 `0x0502`、明細 5 → Mailbox 有空位才嘗試送事件。 |
+| [一般 TX 直接提交失敗](tests/test_app.c#L389) | `Board_Send()` 回傳 false。 | 立即鎖定 `0x0502`、明細 4。若 ID 100 的提交也失敗，該事件不再重送。之後 Mailbox 恢復仍可回覆 Ping。 |
+| [Bus-off 與 RX 錯誤同時待處理](tests/test_app.c#L266) | `App_Poll()` 先檢查到 Bus-off，再查看中斷紀錄。 | `0x0503` 先鎖定，停機後 `faultDetail = 0`。Bus-off 期間 `service_halted_can()` 直接返回，`faultEventPending` 保留。 |
 
 ### 同樣是 CAN 啟動失敗卻停在不同位置
 

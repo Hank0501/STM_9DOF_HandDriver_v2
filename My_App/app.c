@@ -164,12 +164,16 @@ void App_Poll(void)
 
   if (Hand_IsControlDue(&hand_control))
   {
+    HandRunState previousState = hand_control.status.state;
     HandStepResult step = Hand_Step(&hand_control, goal_current_list, Hand_Compute);
-    if (step == HAND_STEP_FATAL)
+    if (step == HAND_STEP_FATAL) {
       halt_on_fault();
-    else if (step == HAND_STEP_SKIPPED)
-      Board_TriggerRecoveryLed();
-    else if (step == HAND_STEP_OK)
+      return;
+    }
+    /* The bus can recover before a complete control step restores RUNNING. */
+    if (hand_control.status.state != previousState)
+      Board_SetRecoveryLed(hand_control.status.state == HAND_STATE_DEGRADED);
+    if (step == HAND_STEP_OK)
       time_pass = (int)(hand_control.timing.elapsedUs / 100u);
     return;
   }

@@ -99,7 +99,7 @@ main.c
 | 事件或資源 | main.c 的責任 | 接收端 |
 |---|---|---|
 | USART6 與 PD15 | 持有常駐 `dxl`，`Board_Init` 提供匯流排及 `DXL_BusConfig` | `App_Init` 使用 `Hand_Attach` 建立馬達群組 |
-| PD11～PD14 指示燈 | [Board_TriggerRecoveryLed](Core/Src/main.c#L308) 讓 PD11 拉高後立即拉低。[Board_SetHaltedLeds](Core/Src/main.c#L315) 一次拉高四腳，保留 PD15 | 每次 `HAND_STEP_SKIPPED` 送一個脈衝，進入 `HALTED` 四燈恆亮，`Error_Handler()` 維持四燈快閃。詳見[燈號判讀](Hand_fault_handling.md#led-燈號判讀) |
+| PD11～PD14 指示燈 | [Board_SetRecoveryLed](Core/Src/main.c#L308) 控制 PD11 亮滅。[Board_SetHaltedLeds](Core/Src/main.c#L313) 一次拉高四腳，保留 PD15 | `DEGRADED` 期間 PD11 持續亮，回到 `RUNNING` 時熄滅。`HALTED` 四燈恆亮，`Error_Handler()` 四燈快閃。詳見[燈號判讀](Hand_fault_handling.md#led-燈號判讀) |
 | TIM6 | 核對週期，清除計數及更新旗標，在啟用中斷前傳入 TIM2 起始時間 | [app.h](My_App/app.h) 的 `App_OnControlStart`、`App_OnControlTick` |
 | TIM7 | 每 500 µs 通知一次 | `App_OnReportTick` 更新訂閱計數 |
 | CAN1 FIFO0 | 讀取硬體幀，FIFO 溢位、讀取或入列失敗時停止 RX 通知 | `App_OnCanRx` 複製到佇列，`App_OnCanRxFault(detail)` 記錄明細並通知前景 |
@@ -199,7 +199,7 @@ main.c
 各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷先在 `app_can.health.faultDetail` 記錄接收故障明細，再將 `hand_control.pendingIrqFault` 設為 `HAND_FAULT_CAN_RX` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
 
 1. [Hand_CheckAndLatchFaults](My_Hand/hand_fault.c#L229) 檢查待處理的中斷故障與 DXL UART 錯誤，回傳是否已有致命故障。整手只鎖定第一筆。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
-2. App 層的私有函式 [halt_on_fault](My_App/app.c#L225) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。進入 `HALTED` 後點亮四顆 LED，再由 [service_halted_can](My_App/app.c#L35) 嘗試送出一次 ID 100，並回覆 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
+2. App 層的私有函式 [halt_on_fault](My_App/app.c#L229) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。進入 `HALTED` 後點亮四顆 LED，再由 [service_halted_can](My_App/app.c#L35) 嘗試送出一次 ID 100，並回覆 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
 3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
 4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_DXL_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 

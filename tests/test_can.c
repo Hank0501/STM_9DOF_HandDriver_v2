@@ -283,9 +283,11 @@ int main(void)
     CHECK(!Board_ReadDiagnostic(&msg));
     CHECK(!notifications && !(timer6.DIER & TIM_IT_UPDATE) && !(timer7.DIER & TIM_IT_UPDATE));
     CHECK(!ledWriteCount);
-    Board_TriggerRecoveryLed();
-    CHECK(ledWriteCount == 2);
+    Board_SetRecoveryLed(true);
+    CHECK(ledWriteCount == 1);
     CHECK(ledWrites[0].pins == GPIO_PIN_11 && ledWrites[0].level == GPIO_PIN_SET);
+    Board_SetRecoveryLed(false);
+    CHECK(ledWriteCount == 2);
     CHECK(ledWrites[1].pins == GPIO_PIN_11 && ledWrites[1].level == GPIO_PIN_RESET);
     Board_SetHaltedLeds();
     CHECK(ledWriteCount == 3 && ledWrites[2].level == GPIO_PIN_SET);
