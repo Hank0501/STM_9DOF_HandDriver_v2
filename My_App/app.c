@@ -167,6 +167,8 @@ void App_Poll(void)
     HandStepResult step = Hand_Step(&hand_control, goal_current_list, Hand_Compute);
     if (step == HAND_STEP_FATAL)
       halt_on_fault();
+    else if (step == HAND_STEP_SKIPPED)
+      Board_TriggerRecoveryLed();
     else if (step == HAND_STEP_OK)
       time_pass = (int)(hand_control.timing.elapsedUs / 100u);
     return;
@@ -228,6 +230,7 @@ static void halt_on_fault(void)
   if (hand_control.fault.source != HAND_FAULT_CAN_RX && hand_control.fault.source != HAND_FAULT_CAN_TX)
     health->faultDetail = CAN_DETAIL_NONE;
   Hand_StopOnFault(&hand_control, Board_BusQuiet);
+  Board_SetHaltedLeds();
   if (!health->started)
     health->started = Board_StartDiagnosticCAN();
   if (!health->started) {

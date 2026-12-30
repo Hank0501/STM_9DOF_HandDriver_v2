@@ -27,6 +27,11 @@ static CAN_TxHeaderTypeDef header;
 static unsigned available, notifications;
 static bool started, failed;
 static uint8_t payload[8];
+static unsigned ledWriteCount;
+static struct {
+    uint16_t pins;
+    GPIO_PinState level;
+} ledWrites[3];
 
 void App_OnControlStart(uint32_t nowUs) { origin = nowUs; }
 void App_OnControlTick(uint32_t nowUs) { tick = nowUs; }
@@ -50,6 +55,17 @@ void DXL_OnRxStopped(DXL_Bus *bus)
 {
     if (bus != servo) failed = true;
     ++rxStopped;
+}
+
+void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pins, GPIO_PinState level)
+{
+    if (port != GPIOD || ledWriteCount >= 3) {
+        failed = true;
+        return;
+    }
+    ledWrites[ledWriteCount].pins = pins;
+    ledWrites[ledWriteCount].level = level;
+    ++ledWriteCount;
 }
 
 void HAL_GPIO_TogglePin(GPIO_TypeDef *port, uint16_t pin)
@@ -266,6 +282,14 @@ int main(void)
     remote = true;
     CHECK(!Board_ReadDiagnostic(&msg));
     CHECK(!notifications && !(timer6.DIER & TIM_IT_UPDATE) && !(timer7.DIER & TIM_IT_UPDATE));
+    CHECK(!ledWriteCount);
+    Board_TriggerRecoveryLed();
+    CHECK(ledWriteCount == 2);
+    CHECK(ledWrites[0].pins == GPIO_PIN_11 && ledWrites[0].level == GPIO_PIN_SET);
+    CHECK(ledWrites[1].pins == GPIO_PIN_11 && ledWrites[1].level == GPIO_PIN_RESET);
+    Board_SetHaltedLeds();
+    CHECK(ledWriteCount == 3 && ledWrites[2].level == GPIO_PIN_SET);
+    CHECK(ledWrites[2].pins == (GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14));
     CHECK(!failed);
     return 0;
 }

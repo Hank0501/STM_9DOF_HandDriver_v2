@@ -21,6 +21,8 @@ void Board_DelayMs(uint32_t ms);
 void Board_StopIO(void);
 bool Board_BusQuiet(void);
 bool Board_SampleBusQuiet(void);
+void Board_TriggerRecoveryLed(void);
+void Board_SetHaltedLeds(void);
 void Board_Fatal(void);
 
 #endif

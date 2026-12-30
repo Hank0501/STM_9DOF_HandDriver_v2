@@ -155,8 +155,15 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | FIFO0 溢位、RX 佇列滿、硬體讀取失敗 | 三組都停機並送出 `0x0501`，ID 100 的 B5 為 0。`faultDetail` 依序為 1、2、3。 |
 | Bus-off 與 RX 中斷同時待處理 | 前景先鎖定 `0x0503`，`faultDetail` 為 0，`faultEventPending` 保留。 |
 | Mailbox 忙碌、TX 佇列滿 | 無法入列的幀才計入 `txDropCount`。等待期間保留 `txWaitStartUs`，連續 100 ms 沒有進展時停機，明細為 5。 |
-| 一般 TX 提交失敗 | 立即鎖定 `0x0502`，明細為 4。[食指仍有關節警告](test_app.c#L344) 時，`status.warningFlags`、ID 100 與後續停機 Ping 的 B3 都是 `0x80`。故障事件傳送失敗不再重送，後續 Ping 不改變原明細。 |
+| 一般 TX 提交失敗 | 立即鎖定 `0x0502`，明細為 4。[食指仍有關節警告](test_app.c#L377) 時，`status.warningFlags`、ID 100 與後續停機 Ping 的 B3 都是 `0x80`。故障事件傳送失敗不再重送，後續 Ping 不改變原明細。 |
 | DLC 不符，再清除整手警告 | `HAND_WARN_CAN_INVALID` 清除，`invalidFrameCount` 保留。 |
+
+### LED 測試
+
+- [板級測試](test_can.c#L286) 執行實際的 LED 函式，記錄 `HAL_GPIO_WritePin` 的埠、遮罩與順序。復原事件只對 PD11 依序寫入 SET、RESET，停機只對 PD11～PD14 一次寫入 SET。兩者都不能寫到 PD15。
+- [App 測試](test_app.c#L290) 檢查每次獲准略過控制時觸發一次，等待復原與成功恢復時都不增加脈衝。首筆 CRC 直接停機時沒有復原脈衝。另驗證開機失敗、Bus-off 和停機後重複 Ping 時，四燈只在進入 `HALTED` 時設定一次。
+
+離線測試只驗證呼叫與 GPIO 寫入，實際電位與脈衝寬度見[上板驗收](XM430_faults.md#led-量測)。
 
 ## 時間與故障診斷
 
