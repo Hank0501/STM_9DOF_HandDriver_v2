@@ -6,7 +6,7 @@
 
 [專案架構與修改指南](../README.md) 說明模組分工、CAN 格式及控制公式。此處記錄可重跑的離線測試和板上驗證方式。
 
-使用相鄰的 `../../Lib/XM430_STM_Library`。最初回放基準使用庫 `8c30360` 和機器手 `fd76c7f` 加上已確認的 `max_stall` 最大值修正及 N-mm 註解更正。Keil 工程檔從 `MDK-ARM` 目錄解析，相對路徑會多一層 `../`。韌體排除兩個專案的 `tests` 目錄。所有來源須採一致的 DXL 容量設定，手部需要 `DXL_MAX_DEVICES >= 9` 和 `DXL_MAX_DATA >= 10`。
+使用相鄰的 `../Lib/XM430_STM_Library`。最初回放基準使用庫 `8c30360` 和機器手 `fd76c7f` 加上已確認的 `max_stall` 最大值修正及 N-mm 註解更正。Keil 工程檔從 `MDK-ARM` 目錄解析，相對路徑會多一層 `../`。韌體排除兩個專案的 `tests` 目錄。所有來源須採一致的 DXL 容量設定，手部需要 `DXL_MAX_DEVICES >= 9` 和 `DXL_MAX_DATA >= 10`。
 
 安裝附 newlib 的 Arm GNU Toolchain 與 Python，從機器手專案根目錄執行。三支腳本都接受 `--cc` 加編譯器完整路徑。回放的浮點位元基準使用 Arm GNU 15.3.Rel1（GCC 15.3.1），Cortex-M4、`-O2`、`-mfpu=fpv4-sp-d16`、`-mfloat-abi=hard`、`-fshort-enums`、`-funsigned-char`。
 
@@ -14,7 +14,7 @@
 python -m pip install unicorn==2.1.4 pyelftools==0.32
 python tests/run_replay.py
 python tests/run_phase5.py
-python -B ../../Lib/XM430_STM_Library/tests/run_arm.py
+python -B ../Lib/XM430_STM_Library/tests/run_arm.py
 ```
 
 | 執行項目 | 檢查內容 |

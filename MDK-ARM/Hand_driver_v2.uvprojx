@@ -340,7 +340,7 @@
               <MiscControls></MiscControls>
               <Define>USE_HAL_DRIVER,STM32F407xx</Define>
               <Undefine></Undefine>
-              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../My_CANBus;../My_Finger;../My_TrajGen;../../../Lib/XM430_STM_Library;../My_ForceGen;../My_App;../My_Hand</IncludePath>
+              <IncludePath>../Core/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc;../Drivers/STM32F4xx_HAL_Driver/Inc/Legacy;../Drivers/CMSIS/Device/ST/STM32F4xx/Include;../Drivers/CMSIS/Include;../My_CANBus;../My_Finger;../My_TrajGen;../../Lib/XM430_STM_Library;../My_ForceGen;../My_App;../My_Hand</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -662,27 +662,27 @@
             <File>
               <FileName>xm430.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\..\Lib\XM430_STM_Library\xm430.c</FilePath>
+              <FilePath>..\..\Lib\XM430_STM_Library\xm430.c</FilePath>
             </File>
             <File>
               <FileName>dxl_protocol2.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_protocol2.c</FilePath>
+              <FilePath>..\..\Lib\XM430_STM_Library\dxl_protocol2.c</FilePath>
             </File>
             <File>
               <FileName>dxl_port_stm32.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_port_stm32.c</FilePath>
+              <FilePath>..\..\Lib\XM430_STM_Library\dxl_port_stm32.c</FilePath>
             </File>
             <File>
               <FileName>dxl_bus.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_bus.c</FilePath>
+              <FilePath>..\..\Lib\XM430_STM_Library\dxl_bus.c</FilePath>
             </File>
             <File>
               <FileName>dxl_instruction.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\..\Lib\XM430_STM_Library\dxl_instruction.c</FilePath>
+              <FilePath>..\..\Lib\XM430_STM_Library\dxl_instruction.c</FilePath>
             </File>
           </Files>
         </Group>

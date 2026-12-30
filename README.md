@@ -57,7 +57,7 @@ main.c
 
 - **整手控制資料**　[app.c](My_App/app.c) 定義 `HandControlContext hand_control`，保存交易、期限、診斷及故障。`hand_control.model` 指向 [hand_model_08.c](My_Hand/hand_model_08.c) 的 `hand_model_08`。這個 [HandModel](My_Hand/hand_model.h) 保存三個手指指標、軸表指標與掌部重力。
 - **單指狀態**　[finger_model_08.c](My_Finger/finger_model_08.c) 依拇指、食指、中指分段。每段集中定義該指的正向運動學（FK）函式、預設參數和 [FingerSystem](My_Finger/finger_runtime.h) 實例。三指各自的機構常數放在 [finger_config_08hand.h](My_Finger/finger_config_08hand.h)。
-- **模組邊界**　CAN 格式只在 `My_App` 解讀，`My_Hand` 接收 [HandCommand](My_Hand/hand_command.h) 中已換算的物理量。通用佇列、手指與生成器都不需要知道 CAN ID 或馬達 ID。XM430 的通訊與暫存器操作使用既有的 `../../Lib/XM430_STM_Library`。
+- **模組邊界**　CAN 格式只在 `My_App` 解讀，`My_Hand` 接收 [HandCommand](My_Hand/hand_command.h) 中已換算的物理量。通用佇列、手指與生成器都不需要知道 CAN ID 或馬達 ID。XM430 的通訊與暫存器操作使用既有的 `../Lib/XM430_STM_Library`。
 
 ### 手指實例與控制參數
 

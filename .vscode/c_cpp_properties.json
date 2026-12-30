@@ -9,8 +9,7 @@
                 "Drivers/STM32F4xx_HAL_Driver/Inc/Legacy",
                 "Drivers/CMSIS/Device/ST/STM32F4xx/Include",
                 "Drivers/CMSIS/Include",
-                // "../Lib/XM430_STM_Library", // Lenovo L340
-                "../../Lib/XM430_STM_Library", // CSP Desktop
+                "../Lib/XM430_STM_Library",
                 // "../Lib/qpOASES_STM_Library/qpOASES/inc",
                 "./My_App",
                 "./My_Hand",

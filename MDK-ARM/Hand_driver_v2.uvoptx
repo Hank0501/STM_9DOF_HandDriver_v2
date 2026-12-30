@@ -943,7 +943,7 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\xm430.c</PathWithFileName>
+      <PathWithFileName>..\..\Lib\XM430_STM_Library\xm430.c</PathWithFileName>
       <FilenameWithoutPath>xm430.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
@@ -955,7 +955,7 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\dxl_protocol2.c</PathWithFileName>
+      <PathWithFileName>..\..\Lib\XM430_STM_Library\dxl_protocol2.c</PathWithFileName>
       <FilenameWithoutPath>dxl_protocol2.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
@@ -967,7 +967,7 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\dxl_port_stm32.c</PathWithFileName>
+      <PathWithFileName>..\..\Lib\XM430_STM_Library\dxl_port_stm32.c</PathWithFileName>
       <FilenameWithoutPath>dxl_port_stm32.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
@@ -979,7 +979,7 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\dxl_bus.c</PathWithFileName>
+      <PathWithFileName>..\..\Lib\XM430_STM_Library\dxl_bus.c</PathWithFileName>
       <FilenameWithoutPath>dxl_bus.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
@@ -991,7 +991,7 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\..\Lib\XM430_STM_Library\dxl_instruction.c</PathWithFileName>
+      <PathWithFileName>..\..\Lib\XM430_STM_Library\dxl_instruction.c</PathWithFileName>
       <FilenameWithoutPath>dxl_instruction.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>

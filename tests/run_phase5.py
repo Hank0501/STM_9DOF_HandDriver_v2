@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT.parents[1] / "Lib" / "XM430_STM_Library"
+LIB = ROOT.parent / "Lib" / "XM430_STM_Library"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(LIB / "tests"))
 from run_arm import execute
