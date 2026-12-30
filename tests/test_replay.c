@@ -67,6 +67,7 @@ static int check_empty(void)
         held[j] = t->q_cmd;
     }
     SEND(4, 1);
+    CHECK(hand_control.status.warningFlags & HAND_WARN_FINGER);
     for (int j = 0; j < 3; ++j) {
         CHECK(c->traj_intp[j].queue_is_enabled);
         CHECK(c->warning_code[j] == WARNING_NO_TRAJ_IN_QUEUE);
@@ -244,21 +245,24 @@ static int check_finger_warnings(void)
     SEND(15, 7);
     for (int n = 0; n <= TRAJ_FIFO_SIZE; ++n) SEND(3, 0, 0, 1, 0, 1);
     CHECK(thumb->warning_code[0] == WARNING_TRAJECTORY_QUEUE_FULL);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_FINGER);
     send((CAN_Frame){.id = CANID_FINGER_MODE, .dlc = 1});
+    CHECK(hand_control.status.warningFlags == (HAND_WARN_CAN_INVALID | HAND_WARN_FINGER));
     SEND(0, 0);
     CHECK(pop(&tx) && tx.id == 101 && tx.data[0] == HAND_STATE_RUNNING);
     CHECK(dxl_u16(tx.data+1) == HAND_ERROR_NONE && dxl_u16(tx.data+3) == 0x00a0);
-    CHECK(hand_control.status.warningFlags == HAND_WARN_CAN_INVALID);
+    CHECK(hand_control.status.warningFlags == dxl_u16(tx.data+3));
 
-    /* ID 15 bit 7 clears only stored warnings. Finger warnings survive. */
+    /* ID 15 bit 7 clears only latched hand events. */
     SEND(15, CAN_CLEAR_HAND_WARNING);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_FINGER && thumb->warning_code[0]);
     SEND(0, 0);
     CHECK(pop(&tx) && tx.id == 101 && dxl_u16(tx.data+3) == HAND_WARN_FINGER);
-    CHECK(!hand_control.status.warningFlags && thumb->warning_code[0]);
 
     middle->warning_code[2] = WARNING_TRAJ_ABORTED;
     SEND(15, 1);
     CHECK(!thumb->warning_code[0] && middle->warning_code[2] == WARNING_TRAJ_ABORTED);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_FINGER);
     SEND(0, 0);
     CHECK(pop(&tx) && tx.id == 101 && dxl_u16(tx.data+3) == 0x0080);
     SEND(12, 4, 100);
@@ -272,31 +276,40 @@ static int check_finger_warnings(void)
         CHECK(dxl_u16(tx.data+6) == (j == 2 ? WARNING_TRAJ_ABORTED : 0));
     }
     SEND(15, 4);
+    CHECK(!middle->warning_code[2] && !hand_control.status.warningFlags);
     SEND(0, 0);
     CHECK(pop(&tx) && tx.id == 101 && !dxl_u16(tx.data+3));
-    CHECK(!middle->warning_code[2] && !hand_control.status.warningFlags);
 
     thumb->warning_code[1] = WARNING_NO_TRAJ_IN_QUEUE;
     middle->warning_code[2] = WARNING_TRAJ_ABORTED;
-    hand_control.status.warningFlags = HAND_WARN_DXL_CRC;
+    hand_control.status.warningFlags = HAND_WARN_DXL_CRC | HAND_WARN_FINGER;
     SEND(15, 0x87);
+    CHECK(!thumb->warning_code[1] && !middle->warning_code[2] && !hand_control.status.warningFlags);
     SEND(0, 0);
     CHECK(pop(&tx) && tx.id == 101 && !dxl_u16(tx.data+3));
-    CHECK(!thumb->warning_code[1] && !middle->warning_code[2] && !hand_control.status.warningFlags);
 
-    /* Ignore spare slots and a stale summary bit, but inspect all 16 bits of a joint code. */
-    const HandStatus previous = {.warningFlags = 0x8081};
+    /* Encoding uses the saved snapshot. Only a refresh consults the model. */
+    HandStatus previous = {.warningFlags = 0x8081};
+    tx = AppCan_BuildStatus(&hand_model_08, &previous, false);
+    CHECK(dxl_u16(tx.data+3) == 0x8081);
     unsigned spare = Hand_JointCount(&hand_model_08, 0);
     if (spare < MAX_JOINT_NUM)
         thumb->warning_code[spare] = 1;
-    tx = AppCan_BuildStatus(&hand_model_08, &previous, false);
-    CHECK(dxl_u16(tx.data+3) == 0x8001);
+    Hand_RefreshFingerWarning(&hand_model_08, &previous);
+    CHECK(previous.warningFlags == 0x8001);
     if (spare < MAX_JOINT_NUM)
         thumb->warning_code[spare] = 0;
     thumb->warning_code[1] = 0x0100;
+    hand_control.status.warningFlags = HAND_WARN_DXL_CRC;
+    Hand_RefreshFingerWarning(&hand_model_08, &hand_control.status);
+    CHECK(hand_control.status.warningFlags == (HAND_WARN_DXL_CRC | HAND_WARN_FINGER));
+    tx = AppCan_BuildStatus(&hand_model_08, NULL, false);
+    CHECK(tx.data[0] == HAND_STATE_INITIALIZING && dxl_u16(tx.data+3) == HAND_WARN_FINGER);
     SEND(0, 0);
-    CHECK(pop(&tx) && tx.id == 101 && dxl_u16(tx.data+3) == HAND_WARN_FINGER);
+    CHECK(pop(&tx) && tx.id == 101 && dxl_u16(tx.data+3) == hand_control.status.warningFlags);
     SEND(15, 1);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_DXL_CRC);
+    SEND(15, CAN_CLEAR_HAND_WARNING);
     return 0;
 }
 
@@ -425,6 +438,7 @@ int main(void)
     CHECK(!t->queue_is_enabled && !t->queue.count);
     CHECK(t->end_point.pos == hand_model_08.fingers[0]->finger.cur_q[0]);
     CHECK(c->warning_code[0] & WARNING_NO_TRAJ_IN_QUEUE);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_FINGER);
 
     /* A direction reversal substitutes two backlash compensation cycles. */
     static const Finger one = {.joint_num = 1};

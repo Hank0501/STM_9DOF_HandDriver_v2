@@ -9,17 +9,18 @@ void AppCan_Init(AppCanContext *context, HandModel *model, HandStatus *status,
     *context = (AppCanContext){
         .model = model, .status = status, .tx_queue = tx_queue, .reports = reports
     };
+    Hand_RefreshFingerWarning(model, status);
     AppReport_Init(reports);
 }
 
 CAN_Frame AppCan_BuildStatus(const HandModel *model, const HandStatus *status, bool event)
 {
-    /* Zero on the wire means RUNNING. Never infer readiness from a missing status. */
-    HandStatus report = status ? *status : (HandStatus){.state = HAND_STATE_INITIALIZING};
-    report.warningFlags &= (uint16_t)~HAND_WARN_FINGER;
-    if (Hand_HasFingerWarning(model))
-        report.warningFlags |= HAND_WARN_FINGER;
-    return AppCan_EncodeStatus(report, event);
+    if (status)
+        return AppCan_EncodeStatus(*status, event);
+    /* Unbound callers have no stored summary. Zero on the wire means RUNNING. */
+    HandStatus fallback = {.state = HAND_STATE_INITIALIZING};
+    Hand_RefreshFingerWarning(model, &fallback);
+    return AppCan_EncodeStatus(fallback, event);
 }
 
 static bool enqueue(AppCanContext *context, CAN_Frame frame)
@@ -56,8 +57,8 @@ bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
     case CAN_COMMAND:
         if (message.command.kind == HAND_CLEAR_WARNING && context->status &&
             (message.command.mask & CAN_CLEAR_HAND_WARNING))
-            context->status->warningFlags = 0;
-        Hand_ApplyCommand(context->model, &message.command);
+            context->status->warningFlags &= HAND_WARN_FINGER;
+        Hand_ApplyCommand(context->model, context->status, &message.command);
         break;
     case CAN_IGNORE:
         break;

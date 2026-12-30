@@ -20,7 +20,7 @@
 #define CANID_CLEAR_WARNING 15
 
 #define CANID_HAND_ERROR_RESP 100
-#define CAN_CLEAR_HAND_WARNING 0x80u /* ID 15 B0 clears stored hand warnings only. */
+#define CAN_CLEAR_HAND_WARNING 0x80u /* ID 15 B0 clears latched hand events only. */
 
 #define CANID_PING_RESP 101
 #define CANID_FINGER_STATE_RESP 102

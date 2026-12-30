@@ -124,7 +124,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 
 ## 回報及 Watch 驗證
 
-[封包編碼測試](test_replay.c#L202) 比對以下資料段（十六進位），並確認 DLC 為 8。
+[封包編碼測試](test_replay.c#L203) 比對以下資料段（十六進位），並確認 DLC 為 8。
 
 | ID | 測試條件 | 預期 B0～7 |
 |---|---|---|
@@ -132,9 +132,11 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | 100、101 | 手指控制失敗，零電流未完整確認，備援關扭矩全數確認 | `03 02 04 00 00 00 FF 17` |
 | 102 | 食指位置控制、軌跡完成、最大停滯量 0.5，第一及第三關節有警告 | `01 01 01 80 05 00 00 00` |
 
-[關節警告回放](test_replay.c#L239) 觸發拇指佇列滿與無效 DLC，檢查 ID 101 的 B3 為 `0xA0`，而 `hand_control.status.warningFlags` 仍為 `0x20`。只清整手警告後 B3 為 `0x80`。再加入中指第三關節警告，清拇指後 B3 仍為 `0x80`，ID 102 的 B4 為 `0x04`、B5～7 全零，ID 103 的 B6～7 保留關節警告碼。清中指後 B3 歸零。另驗證 ID 15 的 `0x87` 可一次清除兩層警告。未使用的關節欄位與舊的摘要位元不會造成誤報，有效關節的警告碼即使只有高位元組非零也會觸發 `HAND_WARN_FINGER`。
+[關節警告回放](test_replay.c#L240) 觸發拇指佇列滿與無效 DLC，先檢查 `hand_control.status.warningFlags` 為 `0xA0`，再送 Ping 比對 ID 101 的 B3～4。只清整手累積警告後，兩者都是 `0x80`。再加入中指第三關節警告，清拇指後仍為 `0x80`，ID 102 的 B4 為 `0x04`、B5～7 全零，ID 103 的 B6～7 保留關節警告碼。清中指後兩者歸零。另驗證 ID 15 的 `0x87`、未使用的關節欄位、警告碼高位元組及只清關節時保留 CRC 警告。
 
-[訂閱測試](test_replay.c#L83) 另檢查整手狀態未綁定，以及整手狀態為 `DEGRADED` 且警告為 `0x8021` 的情況。ID 101 反映對應的狀態與警告，ID 102 的 B5～7 都保持為 0。這裡直接測試組包，實際 App 在等待 DXL 復原時會暫緩一般回報。
+[控制運算測試](test_recovery.c#L232) 讓拇指軌跡在進度 50% 時中止。無論該輪成功，或食指接著因模式無效而停機，`warningFlags` 都會在該輪設好 `HAND_WARN_FINGER`。
+
+[訂閱測試](test_replay.c#L84) 另檢查整手狀態未綁定，以及整手狀態為 `DEGRADED` 且警告為 `0x8021` 的情況。ID 101 反映對應的狀態與警告，ID 102 的 B5～7 都保持為 0。這裡直接測試組包，實際 App 在等待 DXL 復原時會暫緩一般回報。
 
 在 [Keil 設定](../MDK-ARM/Hand_driver_v2.uvoptx) 的 Watch 2 展開 `finger_report`。三個索引依序為拇指、食指、中指。可在模擬測試的 [check_report_controls](test_replay.c) 對照下表。輸入採十進位 CAN ID 與資料值。
 
@@ -153,7 +155,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | FIFO0 溢位、RX 佇列滿、硬體讀取失敗 | 三組都停機並送出 `0x0501`，ID 100 的 B5 為 0。`faultDetail` 依序為 1、2、3。 |
 | Bus-off 與 RX 中斷同時待處理 | 前景先鎖定 `0x0503`，`faultDetail` 為 0，`faultEventPending` 保留。 |
 | Mailbox 忙碌、TX 佇列滿 | 無法入列的幀才計入 `txDropCount`。等待期間保留 `txWaitStartUs`，連續 100 ms 沒有進展時停機，明細為 5。 |
-| 一般 TX 提交失敗 | 立即鎖定 `0x0502`，明細為 4。[食指仍有關節警告](test_app.c#L344) 時，ID 100 與後續停機 Ping 的 B3 都是 `0x80`，RAM 中的 `status.warningFlags` 為 0。故障事件傳送失敗不再重送，後續 Ping 不改變原明細。 |
+| 一般 TX 提交失敗 | 立即鎖定 `0x0502`，明細為 4。[食指仍有關節警告](test_app.c#L344) 時，`status.warningFlags`、ID 100 與後續停機 Ping 的 B3 都是 `0x80`。故障事件傳送失敗不再重送，後續 Ping 不改變原明細。 |
 | DLC 不符，再清除整手警告 | `HAND_WARN_CAN_INVALID` 清除，`invalidFrameCount` 保留。 |
 
 ## 時間與故障診斷
@@ -179,7 +181,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | `hand_control.dxlComm.recoveryPending`、`hand_control.dxlComm.totalReadErrors` | 是否正在等待 DXL 匯流排復原、控制期間回授讀取累計失敗次數。詳見 [DXL 通訊診斷](XM430_faults.md#keil-watch) |
 | `hand_control.timing.latenessUs / readUs / computeUs / writeUs / elapsedUs / maxElapsedUs` | 排程延遲、各段耗時、已執行部分耗時，以及跑到寫入階段的最長整輪耗時 |
 | `hand_control.readDiag / writeDiag` | 該輪各自的交易結果。正常九軸讀取的 receivedMask 為 `0x01FF` |
-| `hand_control.status` | 執行狀態、錯誤碼、DXL 詳細碼、整手累積警告與停機旗標。`HAND_WARN_FINGER` 僅在組包時計算 |
+| `hand_control.status` | 執行狀態、錯誤碼、DXL 詳細碼、警告與停機旗標。`warningFlags` 包含整手累積警告及尚未清除的關節警告摘要 |
 | `hand_control.fault.source / dxlResult / dxlDiag` | 首次故障來源、DXL 結果與鎖定時最近一筆交易。停機讀寫不覆寫這三項 |
 | `hand_control.fault.fingerResult / fingerIndex` | 若單指運算失敗，確認原因及從 0 起算的手指索引。`FINGER_OK` 時索引無效 |
 | `hand_control.startupMotorId`、`hand_control.torqueOnMask` | 啟動時正在處理的馬達 ID、已確認啟用扭矩的軸 |

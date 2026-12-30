@@ -26,24 +26,8 @@ static void apply_single(FingerSystem *s, const HandCommand *cmd)
     }
 }
 
-void Hand_ApplyCommand(HandModel *model, const HandCommand *cmd)
+static void apply_group(HandModel *model, const HandCommand *cmd)
 {
-    switch (cmd->kind) {
-    case HAND_GRAVITY:
-        memcpy(model->gravity, cmd->data.vector, sizeof model->gravity);
-        return;
-    case HAND_TRIGGER_MODE:
-    case HAND_ENABLE_TRAJECTORY:
-    case HAND_TRIGGER_WRENCH:
-    case HAND_STALL_SETTINGS:
-    case HAND_CLEAR_WARNING:
-        break;
-    default:
-        if (cmd->finger < FINGER_NUM)
-            apply_single(model->fingers[cmd->finger], cmd);
-        return;
-    }
-
     for (unsigned i = 0; i < FINGER_NUM; ++i) {
         FingerSystem *s = model->fingers[i];
         bool selected = (cmd->mask & (1u << i)) != 0;
@@ -74,6 +58,27 @@ void Hand_ApplyCommand(HandModel *model, const HandCommand *cmd)
     }
 }
 
+void Hand_ApplyCommand(HandModel *model, HandStatus *status, const HandCommand *cmd)
+{
+    switch (cmd->kind) {
+    case HAND_GRAVITY:
+        memcpy(model->gravity, cmd->data.vector, sizeof model->gravity);
+        return;
+    case HAND_TRIGGER_MODE:
+    case HAND_ENABLE_TRAJECTORY:
+    case HAND_TRIGGER_WRENCH:
+    case HAND_STALL_SETTINGS:
+    case HAND_CLEAR_WARNING:
+        apply_group(model, cmd);
+        break;
+    default:
+        if (cmd->finger < FINGER_NUM)
+            apply_single(model->fingers[cmd->finger], cmd);
+        break;
+    }
+    Hand_RefreshFingerWarning(model, status);
+}
+
 static uint8_t finger_warning_mask(const FingerSystem *s)
 {
     uint8_t mask = 0;
@@ -83,14 +88,17 @@ static uint8_t finger_warning_mask(const FingerSystem *s)
     return mask;
 }
 
-bool Hand_HasFingerWarning(const HandModel *model)
+void Hand_RefreshFingerWarning(const HandModel *model, HandStatus *status)
 {
-    if (!model)
-        return false;
-    for (unsigned i = 0; i < FINGER_NUM; ++i)
-        if (model->fingers[i] && finger_warning_mask(model->fingers[i]))
-            return true;
-    return false;
+    if (!status)
+        return;
+    for (unsigned i = 0; model && i < FINGER_NUM; ++i) {
+        if (model->fingers[i] && finger_warning_mask(model->fingers[i])) {
+            status->warningFlags |= HAND_WARN_FINGER;
+            return;
+        }
+    }
+    status->warningFlags &= (uint16_t)~HAND_WARN_FINGER;
 }
 
 HandFingerState Hand_GetFingerState(const HandModel *model, unsigned i)

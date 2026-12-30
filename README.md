@@ -149,7 +149,7 @@ main.c
 
 **上位機解碼**　ID 100、101 的 B5 一律讀作 DXL 詳細碼。手指控制失敗時，B1～2 為 `02 04`（`0x0402`），B5 為 `00`。上位機應忽略 ID 102 的 B5～7，避免把保留值誤判為整手正常且無警告。查詢整手狀態與警告時，送 ID 0 Ping，讀取 ID 101 的 B0 及 B3～4。
 
-**從整手查到關節**　[AppCan_BuildStatus()](My_App/app_can.c) 在組 ID 100／101 時彙整各指的 `warning_code[j]`。任一關節警告非零，B3 的 bit 7（`HAND_WARN_FINGER`，遮罩 `0x80`）即為 1。可訂閱 ID 102 讀 B4 找出關節，再讀 ID 103 的 B6～7 確認原因。只送 ID 15、B0 = `0x80` 會保留關節警告。清除最後一個關節警告後，下一次 Ping 的 B3 bit 7 自動歸零。詳見[警告與清除範例](Hand_fault_handling.md#整手與關節警告)。
+**從整手查到關節**　ID 100／101 的 B3～4 直接取自 `hand_control.status.warningFlags`。任一有效關節的 `warning_code[j]` 非零，[整手層](My_Hand/hand_command.c) 就會設定 bit 7（`HAND_WARN_FINGER`，遮罩 `0x80`）。可訂閱 ID 102 讀 B4 找出關節，再讀 ID 103 的 B6～7 確認原因。ID 15、B0 = `0x80` 會保留關節警告。清除最後一個關節警告時，bit 7 隨即歸零。詳見[警告與清除範例](Hand_fault_handling.md#整手與關節警告)。
 
 ### 各指回報控制與 CAN 分工
 
@@ -188,7 +188,7 @@ main.c
 
 ### 範例二　新增命令或週期回報
 
-- **新增接收命令**　在 ID 表分配未使用編號。在 [app_can_codec.c](My_App/app_can_codec.c) 解出欄位並轉為物理量。能沿用既有 `HandCommandKind` 時直接交給既有路由。需要新語意時，在 [hand_command.h](My_Hand/hand_command.h) 新增型別與資料，單指命令在 [apply_single](My_Hand/hand_command.c) 分派，群組命令在 `Hand_ApplyCommand` 處理遮罩。單指狀態更新放進 [finger_runtime.c](My_Finger/finger_runtime.c)。
+- **新增接收命令**　在 ID 表分配未使用編號。在 [app_can_codec.c](My_App/app_can_codec.c) 解出欄位並轉為物理量。能沿用既有 `HandCommandKind` 時直接交給既有路由。需要新語意時，在 [hand_command.h](My_Hand/hand_command.h) 新增型別與資料，單指命令在 [apply_single](My_Hand/hand_command.c) 分派，群組命令在 `apply_group` 處理遮罩。單指狀態更新放進 [finger_runtime.c](My_Finger/finger_runtime.c)。
 - **新增週期回報**　在 [app_report.h](My_App/app_report.h) 的 `REPORT_COUNT` 前新增列舉值，並在 `FingerReportControl` 增加具名的 `ReportControl` 成員。在 [app_report.c](My_App/app_report.c) 更新 `select_report` 及 `AppReport_Tick`。編解碼器需新增訂閱 ID 對應及輸出編碼，整手命令模組提供所需的狀態查詢。在 [AppCan_QueueReports](My_App/app_can.c) 明確區分新回報與感測器姿態分支。前景按列舉順序巡訪，新增後檢查頻率、順序、每輪送出量及佇列容量。
 - **回歸測試**　至少確認未選取手指不受影響、負數正確解碼、邊界值的量化方式、觸發前後的狀態、回覆 ID、DLC 與各 byte。未知 ID 會忽略。若有意更動協定或公式，先核對新舊差異，再更新測試基準。
 
@@ -201,7 +201,7 @@ main.c
 3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
 4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_DXL_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 
-先看 `hand_control.status` 的 `state` 和 `errorCode`，再用 `warningFlags` 確認整手累積警告，以 `stopFlags` 確認停機處置。`HAND_WARN_FINGER` 只在回報時產生，從 Watch 查關節警告請看各指 `controller.warning_code[j]`。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
+先看 `hand_control.status` 的 `state` 和 `errorCode`，再查 `warningFlags` 與 `stopFlags`。`warningFlags` 的 bit 0～6 累積整手警告，bit 7 在手指命令與控制運算後更新，無須送 Ping。bit 7 為 1 時，展開各指的 `controller.warning_code[j]` 查原因。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
 
 ### Keil Watch 與變數歸屬
 

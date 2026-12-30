@@ -228,6 +228,23 @@ int main(void)
     CHECK(hand.fault.dxlResult == DXL_OK && hand.status.errorCode == HAND_ERROR_CONTROL_INVALID);
     CAN_Frame ping = AppCan_EncodeStatus(hand.status, false);
     CHECK(ping.id == CANID_PING_RESP && ping.data[1] == 2 && ping.data[2] == 4 && !ping.data[5]);
+
+    /* A disabled, unfinished trajectory raises a warning during computation,
+     * even if the next finger fails before the pass can finish. */
+    for (int fail = 0; fail <= 1; ++fail) {
+        CHECK(start(true));
+        FingerSystem *thumb = hand.model->fingers[0];
+        Finger_SetModeBuffer(thumb, FINGER_POS_CTRL);
+        Finger_ApplyMode(thumb);
+        thumb->controller.traj_intp[0].traj_progress = 0.5f;
+        if (fail)
+            hand.model->fingers[1]->controller.control_mode = 99;
+        CHECK(!hand.status.warningFlags && !thumb->controller.warning_code[0]);
+        CHECK(cycle() == (fail ? HAND_STEP_FATAL : HAND_STEP_OK));
+        CHECK(thumb->controller.warning_code[0] == WARNING_TRAJ_ABORTED);
+        CHECK(hand.status.warningFlags == HAND_WARN_FINGER);
+        CHECK(hand.status.errorCode == (fail ? HAND_ERROR_CONTROL_INVALID : HAND_ERROR_NONE));
+    }
     return 0;
 #endif
 }

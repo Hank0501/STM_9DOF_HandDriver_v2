@@ -1,4 +1,5 @@
 #include "hand_control.h"
+#include "hand_command.h"
 #include "hand_xm430.h"
 #include "hand_model.h"
 #include <math.h>
@@ -150,10 +151,13 @@ void Hand_Compute(HandControlContext *h, const HandFeedback *feedback, float *go
     for (int i = 0; i < FINGER_NUM; ++i) {
         FingerResult result = Finger_UpdateControl(m->fingers[i]);
         if (result != FINGER_OK) {
+            /* An earlier finger may have raised a warning in this pass. */
+            Hand_RefreshFingerWarning(m, &h->status);
             Hand_FailFingerControl(h, (uint8_t)i, result);
             return;
         }
     }
+    Hand_RefreshFingerWarning(m, &h->status);
     for (int i = 0; i < FINGER_NUM; ++i)
         Hand_ComputeGoalCurrent(&m->fingers[i]->finger, &m->fingers[i]->controller);
     for (unsigned i = 0; i < HAND_AXIS_COUNT; ++i) {

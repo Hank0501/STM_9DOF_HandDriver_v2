@@ -69,7 +69,7 @@ typedef enum {
     HAND_DETAIL_UNKNOWN            = 255,
 } HandDetailCode;
 
-/* Bits 0..6 accumulate in HandStatus. Bit 7 is derived for each report. */
+/* Bits 0..6 latch hand events. Bit 7 mirrors uncleared joint warnings. */
 enum {
     HAND_WARN_DXL_CRC        = 0x01,
     HAND_WARN_DXL_RX_TIMEOUT = 0x02,

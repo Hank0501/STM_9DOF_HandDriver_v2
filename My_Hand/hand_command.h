@@ -2,6 +2,7 @@
 #define HAND_COMMAND_H
 
 #include "hand_types.h"
+#include "hand_status.h"
 
 typedef enum {
     HAND_SET_MODE, HAND_TRIGGER_MODE, HAND_QUEUE_POINT, HAND_ENABLE_TRAJECTORY,
@@ -34,8 +35,9 @@ typedef struct {
     uint16_t warnings;
 } HandJointState;
 
-void Hand_ApplyCommand(HandModel *model, const HandCommand *cmd);
-bool Hand_HasFingerWarning(const HandModel *model);
+void Hand_ApplyCommand(HandModel *model, HandStatus *status, const HandCommand *cmd);
+/* Refresh only HAND_WARN_FINGER after joint warnings may have changed. */
+void Hand_RefreshFingerWarning(const HandModel *model, HandStatus *status);
 HandFingerState Hand_GetFingerState(const HandModel *model, unsigned finger);
 unsigned Hand_JointCount(const HandModel *model, unsigned finger);
 HandJointState Hand_GetJointState(const HandModel *model, unsigned finger, unsigned joint);

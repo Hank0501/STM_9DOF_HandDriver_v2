@@ -81,7 +81,7 @@ CAN 通訊請另看 [`app_can.health`](../Hand_fault_handling.md#can-通訊狀�
 
 ID 102 的 B0～4 維持手指資料，B5～7 保留且固定為 `00 00 00`。ID 103 維持原格式。驗收時可先觸發按鍵警告，確認 ID 101 的 B3 bit 6 已設為 1，且 ID 102 的保留欄位仍全為 0。
 
-[AppCan_BuildStatus()](../My_App/app_can.c) 在組 ID 100／101 時依各關節 `warning_code[j]` 計算 B3 bit 7（`HAND_WARN_FINGER`），不回寫 `hand_control.status.warningFlags`。可對照[離線回放](test_replay.c#L239)。拇指佇列滿時，ID 101 的 B3 bit 7 與拇指 ID 102 的 B4 對應關節位元均應為 1，該關節 ID 103 的 B6 bit 0 也應為 1。
+拇指佇列滿時，先在 Watch 確認 `hand_control.status.warningFlags` 的 bit 7（`HAND_WARN_FINGER`）已為 1，再送 Ping。ID 101 的 B3～4 應與組包時的 `warningFlags` 相同，拇指 ID 102 的 B4 對應關節位元與該關節 ID 103 的 B6 bit 0 也應為 1。可對照[離線回放](test_replay.c#L240)。
 
 ID 15 的 B0 bit 7（`CAN_CLEAR_HAND_WARNING`）僅清整手累積警告，保留 `txDropCount`、`invalidFrameCount` 及關節警告。bit 0～2 清除所選手指的關節警告並將軌跡進度歸零。清除最後一個關節警告後，下一筆 Ping 回覆的 B3 bit 7 應為 0。停機時 ID 15 無效。
 
