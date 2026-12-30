@@ -146,7 +146,7 @@ int main(void)
     CHECK(stop(HAND_ERROR_CAN_START) && hand.stop.torqueOffSent && hand.stop.torqueOffMask == 511);
     CHECK(setup() && Hand_Prepare(&hand, true));
     DXL_OnUartError(&f.bus, 8);
-    CHECK(Hand_PollFaults(&hand) && hand.fault.dxlResult == DXL_ERR_UART && hand.fault.dxlDiag.uartError == 8);
+    CHECK(Hand_CheckAndLatchFaults(&hand) && hand.fault.dxlResult == DXL_ERR_UART && hand.fault.dxlDiag.uartError == 8);
     CHECK(stop(HAND_ERROR_SERVO_READ) && hand.stop.torqueOffSent && hand.stop.torqueOffMask == 511);
     CHECK(setup() && Hand_Prepare(&hand, true));
     badGoal = true;

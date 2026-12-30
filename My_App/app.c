@@ -32,7 +32,7 @@ static bool buttonSeen;
 
 /* One pass of the terminal loop in main(). Never dispatch normal commands
  * or touch the DXL bus here. Even a failed notification leaves Ping usable. */
-static void fault_poll(void)
+static void service_halted_can(void)
 {
   AppCanHealth *health = &app_can.health;
   if (!health->started || Board_CanBusOff())
@@ -140,7 +140,7 @@ static void fail_can_tx(AppCanFaultDetail detail)
 void App_Poll(void)
 {
   if (hand_control.status.state == HAND_STATE_HALTED) {
-    fault_poll();
+    service_halted_can();
     return;
   }
   if (Board_CanBusOff())
@@ -151,7 +151,7 @@ void App_Poll(void)
       health->faultDetail = CAN_DETAIL_RX_FIFO_OVERRUN;
     Hand_Fail(&hand_control, HAND_FAULT_CAN_RX, DXL_OK);
   }
-  if (Hand_PollFaults(&hand_control)) {
+  if (Hand_CheckAndLatchFaults(&hand_control)) {
     halt_on_fault();
     return;
   }
@@ -173,8 +173,8 @@ void App_Poll(void)
   }
   if (hand_control.dxlComm.recoveryPending) {
     /* Hold commands in the RX queue until fresh feedback is available. */
-    Hand_ObserveRecovery(&hand_control);
-    if (Hand_PollFaults(&hand_control))
+    Hand_MonitorDxlRecovery(&hand_control);
+    if (Hand_CheckAndLatchFaults(&hand_control))
       halt_on_fault();
     return;
   }
@@ -182,20 +182,20 @@ void App_Poll(void)
   // Service bounded CAN work and yield to a tick between messages.
   CAN_Frame rx_frame;
   for (unsigned n = 0; n < CAN_RX_BUDGET && !Hand_IsControlDue(&hand_control) &&
-       !Hand_PollFaults(&hand_control) && CAN_Queue_Pop(&can_rx_queue, &rx_frame); ++n)
+       !Hand_CheckAndLatchFaults(&hand_control) && CAN_Queue_Pop(&can_rx_queue, &rx_frame); ++n)
   {
     if (!AppCan_ProcessFrame(&app_can, &rx_frame))
       hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
   }
   for (int report = 0; report < REPORT_COUNT; ++report) {
-    if (Hand_IsControlDue(&hand_control) || Hand_PollFaults(&hand_control))
+    if (Hand_IsControlDue(&hand_control) || Hand_CheckAndLatchFaults(&hand_control))
       return;
     if (!AppCan_QueueReports(&app_can, (HandReportType)report))
       hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
   }
 
   for (unsigned n = 0; n < CAN_TX_BUDGET && !Hand_IsControlDue(&hand_control) &&
-       !Hand_PollFaults(&hand_control) && Board_CanSend(); ++n)
+       !Hand_CheckAndLatchFaults(&hand_control) && Board_CanSend(); ++n)
   {
     CAN_Frame tx_frame;
     if (!CAN_Queue_Pop(&can_tx_queue, &tx_frame))
@@ -214,7 +214,7 @@ void App_Poll(void)
       fail_can_tx(CAN_DETAIL_TX_STALLED);
     health->txWaiting = true;
   }
-  if (Hand_PollFaults(&hand_control))
+  if (Hand_CheckAndLatchFaults(&hand_control))
     halt_on_fault();
 }
 
@@ -235,5 +235,5 @@ static void halt_on_fault(void)
     return;
   }
   health->faultEventPending = true;
-  fault_poll();
+  service_halted_can();
 }

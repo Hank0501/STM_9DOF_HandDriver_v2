@@ -64,9 +64,9 @@ typedef struct {
 
 void Hand_Fail(HandControlContext *h, HandFaultSource source, DXL_Result result);
 void Hand_FailFingerControl(HandControlContext *h, uint8_t fingerIndex, FingerResult result);
-bool Hand_PollFaults(HandControlContext *h);
-void Hand_ObserveRecovery(HandControlContext *h);
-bool Hand_RecoverFeedback(HandControlContext *h, uint32_t end);
+bool Hand_CheckAndLatchFaults(HandControlContext *h);
+void Hand_MonitorDxlRecovery(HandControlContext *h);
+bool Hand_TryRecoverDxlBus(HandControlContext *h, uint32_t end);
 bool Hand_OnReadError(HandControlContext *h, DXL_Result rc, uint32_t now);
 bool Hand_RecordFeedback(HandControlContext *h, uint32_t now);
 bool Hand_ModesAllowed(const HandControlContext *h);

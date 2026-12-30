@@ -127,10 +127,10 @@ static bool stale(HandControlContext *h, uint32_t now)
 
 /* Poll in the foreground during the unused part of a skipped period. A
  * pending UART byte resets the quiet interval even if TIM6 has already fired. */
-void Hand_ObserveRecovery(HandControlContext *h)
+void Hand_MonitorDxlRecovery(HandControlContext *h)
 {
     HandDxlCommHealth *dxlComm = &h->dxlComm;
-    if (!dxlComm->recoveryPending || Hand_PollFaults(h))
+    if (!dxlComm->recoveryPending || Hand_CheckAndLatchFaults(h))
         return;
     bool quiet = h->sampleQuiet && h->sampleQuiet();
     uint32_t now = DXL_NowUs(h->bus);
@@ -145,11 +145,11 @@ void Hand_ObserveRecovery(HandControlContext *h)
     (void)stale(h, now);
 }
 
-bool Hand_RecoverFeedback(HandControlContext *h, uint32_t end)
+bool Hand_TryRecoverDxlBus(HandControlContext *h, uint32_t end)
 {
     HandDxlCommHealth *dxlComm = &h->dxlComm;
-    Hand_ObserveRecovery(h);
-    if (Hand_PollFaults(h))
+    Hand_MonitorDxlRecovery(h);
+    if (Hand_CheckAndLatchFaults(h))
         return false;
     DXL_Result rc = DXL_ERR_RECOVERY;
     if (dxlComm->quietObserved && dxlComm->quietUs >= HAND_DXL_QUIET_US && Hand_ModesAllowed(h))
@@ -184,7 +184,7 @@ bool Hand_OnReadError(HandControlContext *h, DXL_Result rc, uint32_t now)
     dxlComm->window[(dxlComm->oldest + dxlComm->windowErrors) % DXL_ARRAY_SIZE(dxlComm->window)] = now;
     ++dxlComm->windowErrors;
     ++dxlComm->consecutiveErrors;
-    if (Hand_PollFaults(h))
+    if (Hand_CheckAndLatchFaults(h))
         return false;
     if (Hand_IsControlDue(h)) {
         Hand_Fail(h, HAND_FAULT_SCHEDULE, DXL_ERR_DEADLINE);
@@ -208,9 +208,9 @@ bool Hand_OnReadError(HandControlContext *h, DXL_Result rc, uint32_t now)
         dxlComm->recoveryPending = true;
         dxlComm->quietObserved = false;
         h->status.state = HAND_STATE_DEGRADED;
-        Hand_ObserveRecovery(h);
+        Hand_MonitorDxlRecovery(h);
     }
-    return !Hand_PollFaults(h);
+    return !Hand_CheckAndLatchFaults(h);
 }
 
 bool Hand_RecordFeedback(HandControlContext *h, uint32_t now)
@@ -226,7 +226,7 @@ bool Hand_RecordFeedback(HandControlContext *h, uint32_t now)
     return true;
 }
 
-bool Hand_PollFaults(HandControlContext *h)
+bool Hand_CheckAndLatchFaults(HandControlContext *h)
 {
     HandFaultSource pending = h->pendingIrqFault;
     if (pending != HAND_FAULT_NONE)

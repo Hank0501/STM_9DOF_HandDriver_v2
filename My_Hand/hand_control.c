@@ -34,7 +34,7 @@ void Hand_Tick(HandControlContext *h, uint32_t now)
 
 static bool on_time(HandControlContext *h, HandFaultSource source, uint32_t deadline)
 {
-    if (Hand_PollFaults(h))
+    if (Hand_CheckAndLatchFaults(h))
         return false;
     if (Hand_IsControlDue(h) || DXL_DeadlineReached(now_us(h), deadline)) {
         Hand_Fail(h, source, DXL_ERR_DEADLINE);
@@ -47,7 +47,7 @@ HandStepResult Hand_Step(HandControlContext *h, float *goals, HandCompute comput
 {
     HandTiming *timing = &h->timing;
     uint32_t seq, start;
-    if (Hand_PollFaults(h))
+    if (Hand_CheckAndLatchFaults(h))
         return HAND_STEP_FATAL;
     do {
         seq = timing->sequence;
@@ -86,7 +86,7 @@ HandStepResult Hand_Step(HandControlContext *h, float *goals, HandCompute comput
             if (DXL_DeadlineReached(readEnd, writeStart))
                 readEnd = writeStart;
         }
-        if (!Hand_RecoverFeedback(h, readEnd))
+        if (!Hand_TryRecoverDxlBus(h, readEnd))
             return HAND_STEP_FATAL;
     }
 

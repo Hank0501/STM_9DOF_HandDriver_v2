@@ -112,7 +112,7 @@ static DXL_Result configure_device(DXL_Device *d, StartupSettings settings)
 
 bool Hand_Prepare(HandControlContext *h, bool tryFast)
 {
-    if (Hand_PollFaults(h))
+    if (Hand_CheckAndLatchFaults(h))
         return false;
     if (h->group.count != HAND_AXIS_COUNT || h->group.bus != h->bus)
         return failed(h, HAND_FAULT_INIT, DXL_ERR_INVALID_PARAM);
@@ -122,7 +122,7 @@ bool Hand_Prepare(HandControlContext *h, bool tryFast)
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
         h->startupMotorId = d->info.id;
-        if (Hand_PollFaults(h))
+        if (Hand_CheckAndLatchFaults(h))
             return false;
         DXL_Result rc = inspect_device(d, &settings[i], end);
         if (rc != DXL_OK)
@@ -140,7 +140,7 @@ bool Hand_Prepare(HandControlContext *h, bool tryFast)
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
         h->startupMotorId = d->info.id;
-        if (Hand_PollFaults(h))
+        if (Hand_CheckAndLatchFaults(h))
             return false;
         rc = configure_device(d, settings[i]);
         if (rc != DXL_OK)
@@ -159,7 +159,7 @@ bool Hand_Enable(HandControlContext *h)
     for (size_t i = 0; i < h->group.count; ++i) {
         DXL_Device *d = h->group.members[i];
         h->startupMotorId = d->info.id;
-        if (Hand_PollFaults(h))
+        if (Hand_CheckAndLatchFaults(h))
             return false;
         DXL_Result rc = XM430_WriteTorqueEnable(d, true, timeout);
         if (rc != DXL_OK)
@@ -171,7 +171,7 @@ bool Hand_Enable(HandControlContext *h)
         h->torqueOnMask |= (uint16_t)(1u << i);
     }
     h->startupMotorId = 0;
-    return !Hand_PollFaults(h);
+    return !Hand_CheckAndLatchFaults(h);
 }
 
 DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *feedback,
@@ -202,18 +202,18 @@ DXL_Result Hand_ReadFeedback(DXL_Group *group, DXL_ReadMode mode, HandFeedback *
 
 bool Hand_ReadInitialFeedback(HandControlContext *h)
 {
-    if (Hand_PollFaults(h))
+    if (Hand_CheckAndLatchFaults(h))
         return false;
     DXL_Result rc = Hand_ReadFeedback(&h->group, h->readMode, &h->feedback,
                                       DXL_TimeoutMs(HAND_IO_TIMEOUT_MS));
     DXL_GetLastDiag(h->bus, &h->readDiag);
     if (rc != DXL_OK)
         Hand_Fail(h, HAND_FAULT_READ, rc);
-    if (!Hand_PollFaults(h) && h->torqueOnMask == HAND_ALL_AXES) {
+    if (!Hand_CheckAndLatchFaults(h) && h->torqueOnMask == HAND_ALL_AXES) {
         h->controlReady = true;
         h->dxlComm.lastValidFeedbackUs = DXL_NowUs(h->bus);
     }
-    return !Hand_PollFaults(h);
+    return !Hand_CheckAndLatchFaults(h);
 }
 
 DXL_Result Hand_WriteCurrents(HandControlContext *h, const float *goals, DXL_Time end)

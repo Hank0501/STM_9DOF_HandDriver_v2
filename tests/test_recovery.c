@@ -101,10 +101,10 @@ int main(void)
     /* A late byte observed in the unused period restarts the guard. */
     f.now += 400;
     wireBusy = true;
-    Hand_ObserveRecovery(&hand);
+    Hand_MonitorDxlRecovery(&hand);
     CHECK(!hand.dxlComm.quietObserved && !hand.dxlComm.quietUs);
     wireBusy = false;
-    Hand_ObserveRecovery(&hand);
+    Hand_MonitorDxlRecovery(&hand);
     CHECK(hand.dxlComm.quietObserved);
     corrupt = false;
     FingerSystem *s = hand.model->fingers[0];
@@ -170,7 +170,7 @@ int main(void)
     corrupt = true;
     CHECK(cycle() == HAND_STEP_SKIPPED);
     f.now = hand.dxlComm.lastValidFeedbackUs + HAND_DXL_MAX_STALE_US;
-    Hand_ObserveRecovery(&hand);
+    Hand_MonitorDxlRecovery(&hand);
     CHECK(hand.status.errorCode == HAND_ERROR_DXL_STALE && hand.status.dxlDetail == HAND_DETAIL_DXL_CRC);
 
     CHECK(start(true));

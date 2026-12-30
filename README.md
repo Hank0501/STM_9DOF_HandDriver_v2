@@ -114,7 +114,8 @@ main.c
 3. TIM6 每 1,700 µs 發布輪次與預定時間。前景先檢查故障，再執行到期的 `Hand_Step`。相對預定時刻的讀取、運算與寫入期限為 850、1,450、1,630 µs，剩餘 70 µs。這些是預算，實際耗時須上板量測。
 4. [Hand_ReadFeedback](My_Hand/hand_xm430.c) 一次讀取每軸位址 126～135 的 10 bytes。整組成功才更新。[Hand_ApplyFeedback](My_Hand/hand_feedback.c) 依匯流排順序留下三組監控陣列，再按軸表把位置與電流交給 [Finger_UpdateJoint](My_Finger/finger_runtime.c)。控制速度沿用角度差分與低通濾波。
 5. `Hand_Compute` 依序更新九軸回饋、各指重力、各指動力學、各指控制、各指電流，最後按軸表組成 `goal_current_list`。由 `Hand_WriteCurrents` 呼叫 `XM430_SyncWriteGoalCurrent`。
-6. 沒有控制工作時，每次 `App_Poll` 最多取 4 筆 CAN RX，依序處理手指、關節、感測器回報，最後最多送 3 筆 CAN TX。各筆收發及各類回報之間重新檢查控制輪次和故障。CAN RX 中斷只搬資料，每次最多 3 筆。TIM7 每 0.5 ms 更新已訂閱的計數器。
+6. 若回授讀取失敗且允許略過，前景暫緩一般 CAN 收發，在等待下一拍時呼叫 [Hand_MonitorDxlRecovery](My_Hand/hand_fault.c#L130) 監測匯流排安靜時間及回授、輸出時效。下一拍由 `Hand_Step` 呼叫 [Hand_TryRecoverDxlBus](My_Hand/hand_fault.c#L148)，復原成功後才重新讀取回授。
+7. 沒有到期的控制工作且未等待復原時，每次 `App_Poll` 最多取 4 筆 CAN RX，依序處理手指、關節、感測器回報，最後最多送 3 筆 CAN TX。各筆收發及各類回報之間重新檢查控制輪次和故障。CAN RX 中斷只搬資料，每次最多 3 筆。TIM7 每 0.5 ms 更新已訂閱的計數器。
 
 ## 修改扭矩與電流命令
 
@@ -196,8 +197,8 @@ main.c
 
 各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷先在 `app_can.health.faultDetail` 記錄接收故障明細，再將 `hand_control.pendingIrqFault` 設為 `HAND_FAULT_CAN_RX` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
 
-1. [hand_fault.c](My_Hand/hand_fault.c) 只鎖定第一個致命故障。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
-2. App 層的私有函式 [halt_on_fault](My_App/app.c) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。完成後由 `App_Poll` 永久進入診斷分支，嘗試一次 ID 100，僅回應 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
+1. [Hand_CheckAndLatchFaults](My_Hand/hand_fault.c#L229) 檢查待處理的中斷故障與 DXL UART 錯誤，回傳是否已有致命故障。整手只鎖定第一筆。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
+2. App 層的私有函式 [halt_on_fault](My_App/app.c#L223) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。停機後由 [service_halted_can](My_App/app.c#L35) 嘗試送出一次 ID 100，並回覆 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
 3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
 4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_DXL_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 
