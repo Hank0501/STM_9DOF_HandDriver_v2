@@ -35,6 +35,7 @@ typedef struct {
 } HandJointState;
 
 void Hand_ApplyCommand(HandModel *model, const HandCommand *cmd);
+bool Hand_HasFingerWarning(const HandModel *model);
 HandFingerState Hand_GetFingerState(const HandModel *model, unsigned finger);
 unsigned Hand_JointCount(const HandModel *model, unsigned finger);
 HandJointState Hand_GetJointState(const HandModel *model, unsigned finger, unsigned joint);

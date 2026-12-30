@@ -1,8 +1,8 @@
 #include "app.h"
 #include "app_port.h"
 #include "app_can.h"
-#include "app_can_codec.h"
 #include "my_can_table.h"
+
 #include "hand_control.h"
 #include "hand_xm430.h"
 #include "hand_model_08.h"
@@ -40,12 +40,12 @@ static void fault_poll(void)
   CAN_Frame frame;
   if (health->faultEventPending && Board_CanSend()) {
     health->faultEventPending = false;
-    frame = AppCan_EncodeStatus(hand_control.status, true);
+    frame = AppCan_BuildStatus(hand_control.model, &hand_control.status, true);
     (void)Board_Send(&frame);
   }
   if (Board_ReadDiagnostic(&frame) && frame.id == CANID_PING_REQ &&
       (frame.dlc == 0 || frame.dlc == 8) && Board_CanSend()) {
-    frame = AppCan_EncodeStatus(hand_control.status, false);
+    frame = AppCan_BuildStatus(hand_control.model, &hand_control.status, false);
     (void)Board_Send(&frame);
   }
 }

@@ -138,16 +138,18 @@ main.c
 | 10 | B0～5 掌部重力向量，三個有號 16 位值 × 0.001 m/s² |
 | 11 | B0 遮罩。B1 無號時間 × 0.05 s，B2～4 分別為有號 8 位角度誤差 × 0.00767 rad、速度 × 0.024 rad/s、扭矩 × 4 N-mm |
 | 12、13、14 | B0 更新整個訂閱遮罩，B1 為 Hz。依序訂閱手指、關節、感測器姿態。取消訂閱時清除對應 bit |
-| 15 | B0 bit 0～2 清除對應手指的關節警告並把軌跡進度歸零。bit 7 清除整手警告，保留容錯統計 |
+| 15 | B0 bit 0～2 清除對應手指的關節警告並把軌跡進度歸零。bit 7 只清整手累積警告，保留關節警告及容錯統計。`0x87` 同時清除整手及三指警告 |
 
 | TX ID | 回報內容 |
 |---|---|
-| 100、101 | 100 為一次故障通知，101 回覆 Ping。B0 狀態、B1～2 Error、B3～4 Warning、B5 `status.dxlDetail`、B6～7 停機結果。見[封包與驗證步驟](tests/XM430_faults.md) |
+| 100、101 | 100 為一次故障通知，101 回覆 Ping。B0 狀態、B1～2 Error、B3～4 Warning（B3 bit 7 表示有關節警告）、B5 `status.dxlDetail`、B6～7 停機結果。見[封包與驗證步驟](tests/XM430_faults.md) |
 | 102 | B0 手指、B1 模式、B2 所有關節軌跡是否完成、B3 全指關節最大停滯量、B4 關節警告遮罩、B5～7 保留並填 0 |
 | 103 | B0 手指、B1 關節、B2 軌跡進度、B3～4 有號關節角、B5 停滯量、B6～7 警告碼 |
 | 104、105 | B0 手指，B1～6 三個有號 16 位分量。依序回報感測器平移和旋轉，解析度沿用 5、6 |
 
 **上位機解碼**　ID 100、101 的 B5 一律讀作 DXL 詳細碼。手指控制失敗時，B1～2 為 `02 04`（`0x0402`），B5 為 `00`。上位機應忽略 ID 102 的 B5～7，避免把保留值誤判為整手正常且無警告。查詢整手狀態與警告時，送 ID 0 Ping，讀取 ID 101 的 B0 及 B3～4。
+
+**從整手查到關節**　[AppCan_BuildStatus()](My_App/app_can.c) 在組 ID 100／101 時彙整各指的 `warning_code[j]`。任一關節警告非零，B3 的 bit 7（`HAND_WARN_FINGER`，遮罩 `0x80`）即為 1。可訂閱 ID 102 讀 B4 找出關節，再讀 ID 103 的 B6～7 確認原因。只送 ID 15、B0 = `0x80` 會保留關節警告。清除最後一個關節警告後，下一次 Ping 的 B3 bit 7 自動歸零。詳見[警告與清除範例](Hand_fault_handling.md#整手與關節警告)。
 
 ### 各指回報控制與 CAN 分工
 
@@ -199,7 +201,7 @@ main.c
 3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
 4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_DXL_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 
-先看 `hand_control.status` 的 `state` 和 `errorCode`，再用 `warningFlags` 確認曾發生的警告，以 `stopFlags` 確認停機處置。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
+先看 `hand_control.status` 的 `state` 和 `errorCode`，再用 `warningFlags` 確認整手累積警告，以 `stopFlags` 確認停機處置。`HAND_WARN_FINGER` 只在回報時產生，從 Watch 查關節警告請看各指 `controller.warning_code[j]`。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
 
 ### Keil Watch 與變數歸屬
 

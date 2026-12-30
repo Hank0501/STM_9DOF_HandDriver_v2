@@ -74,16 +74,34 @@ void Hand_ApplyCommand(HandModel *model, const HandCommand *cmd)
     }
 }
 
+static uint8_t finger_warning_mask(const FingerSystem *s)
+{
+    uint8_t mask = 0;
+    for (int j = 0; j < s->finger.joint_num; ++j)
+        if (s->controller.warning_code[j])
+            mask |= 1u << j;
+    return mask;
+}
+
+bool Hand_HasFingerWarning(const HandModel *model)
+{
+    if (!model)
+        return false;
+    for (unsigned i = 0; i < FINGER_NUM; ++i)
+        if (model->fingers[i] && finger_warning_mask(model->fingers[i]))
+            return true;
+    return false;
+}
+
 HandFingerState Hand_GetFingerState(const HandModel *model, unsigned i)
 {
     const FingerSystem *s = model->fingers[i];
     const FingerController *c = &s->controller;
-    HandFingerState state = {.mode = c->control_mode, .completed = true, .maxStall = Finger_GetMaxStalledLevel(s)};
+    HandFingerState state = {.mode = c->control_mode, .warningMask = finger_warning_mask(s),
+                             .completed = true, .maxStall = Finger_GetMaxStalledLevel(s)};
     for (int j = 0; j < s->finger.joint_num; ++j) {
         if (c->traj_intp[j].traj_progress < 0.9999f)
             state.completed = false;
-        if (c->warning_code[j])
-            state.warningMask |= 1u << j;
     }
     return state;
 }

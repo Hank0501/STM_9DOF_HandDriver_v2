@@ -236,6 +236,70 @@ static int check_status_encoding(void)
     return 0;
 }
 
+static int check_finger_warnings(void)
+{
+    CAN_Frame tx;
+    FingerController *thumb = &hand_model_08.fingers[0]->controller;
+    FingerController *middle = &hand_model_08.fingers[2]->controller;
+    SEND(15, 7);
+    for (int n = 0; n <= TRAJ_FIFO_SIZE; ++n) SEND(3, 0, 0, 1, 0, 1);
+    CHECK(thumb->warning_code[0] == WARNING_TRAJECTORY_QUEUE_FULL);
+    send((CAN_Frame){.id = CANID_FINGER_MODE, .dlc = 1});
+    SEND(0, 0);
+    CHECK(pop(&tx) && tx.id == 101 && tx.data[0] == HAND_STATE_RUNNING);
+    CHECK(dxl_u16(tx.data+1) == HAND_ERROR_NONE && dxl_u16(tx.data+3) == 0x00a0);
+    CHECK(hand_control.status.warningFlags == HAND_WARN_CAN_INVALID);
+
+    /* ID 15 bit 7 clears only stored warnings. Finger warnings survive. */
+    SEND(15, CAN_CLEAR_HAND_WARNING);
+    SEND(0, 0);
+    CHECK(pop(&tx) && tx.id == 101 && dxl_u16(tx.data+3) == HAND_WARN_FINGER);
+    CHECK(!hand_control.status.warningFlags && thumb->warning_code[0]);
+
+    middle->warning_code[2] = WARNING_TRAJ_ABORTED;
+    SEND(15, 1);
+    CHECK(!thumb->warning_code[0] && middle->warning_code[2] == WARNING_TRAJ_ABORTED);
+    SEND(0, 0);
+    CHECK(pop(&tx) && tx.id == 101 && dxl_u16(tx.data+3) == 0x0080);
+    SEND(12, 4, 100);
+    SEND(13, 4, 100);
+    for (int i = 0; i < 20; ++i) report_tick();
+    report();
+    CHECK(pop(&tx) && tx.id == 102 && tx.data[0] == 2 && tx.data[4] == 4);
+    CHECK(!tx.data[5] && !tx.data[6] && !tx.data[7]);
+    for (int j = 0; j < 3; ++j) {
+        CHECK(pop(&tx) && tx.id == 103 && tx.data[0] == 2 && tx.data[1] == j);
+        CHECK(dxl_u16(tx.data+6) == (j == 2 ? WARNING_TRAJ_ABORTED : 0));
+    }
+    SEND(15, 4);
+    SEND(0, 0);
+    CHECK(pop(&tx) && tx.id == 101 && !dxl_u16(tx.data+3));
+    CHECK(!middle->warning_code[2] && !hand_control.status.warningFlags);
+
+    thumb->warning_code[1] = WARNING_NO_TRAJ_IN_QUEUE;
+    middle->warning_code[2] = WARNING_TRAJ_ABORTED;
+    hand_control.status.warningFlags = HAND_WARN_DXL_CRC;
+    SEND(15, 0x87);
+    SEND(0, 0);
+    CHECK(pop(&tx) && tx.id == 101 && !dxl_u16(tx.data+3));
+    CHECK(!thumb->warning_code[1] && !middle->warning_code[2] && !hand_control.status.warningFlags);
+
+    /* Ignore spare slots and a stale summary bit, but inspect all 16 bits of a joint code. */
+    const HandStatus previous = {.warningFlags = 0x8081};
+    unsigned spare = Hand_JointCount(&hand_model_08, 0);
+    if (spare < MAX_JOINT_NUM)
+        thumb->warning_code[spare] = 1;
+    tx = AppCan_BuildStatus(&hand_model_08, &previous, false);
+    CHECK(dxl_u16(tx.data+3) == 0x8001);
+    if (spare < MAX_JOINT_NUM)
+        thumb->warning_code[spare] = 0;
+    thumb->warning_code[1] = 0x0100;
+    SEND(0, 0);
+    CHECK(pop(&tx) && tx.id == 101 && dxl_u16(tx.data+3) == HAND_WARN_FINGER);
+    SEND(15, 1);
+    return 0;
+}
+
 int main(void)
 {
     int status_result = check_status_encoding();
@@ -345,10 +409,8 @@ int main(void)
             CHECK(tx.data[3] == bytes[n]);
         }
     }
-    for (int n = 0; n <= TRAJ_FIFO_SIZE; ++n) SEND(3, 0, 0, 1, 0, 1);
-    CHECK(c->warning_code[0] & WARNING_TRAJECTORY_QUEUE_FULL);
-    SEND(15, 1);
-    CHECK(c->warning_code[0] == 0);
+    rc = check_finger_warnings();
+    if (rc) return rc;
 
     /* Entering position mode with an invalid first point uses measured q. */
     SEND(1, 0, 1);
@@ -384,6 +446,7 @@ int main(void)
     SEND(255, 1);
     CHECK(!t->queue.count && c->control_mode_buffer == FINGER_POS_CTRL);
     CHECK(hand_control.fault.source == HAND_FAULT_NONE && CAN_Queue_IsEmpty(&tx_queue));
+    SEND(15, 7);
     rc = check_report_controls();
     if (rc) return rc;
     for (int i = 0; i < CAN_FIFO_SIZE; ++i)

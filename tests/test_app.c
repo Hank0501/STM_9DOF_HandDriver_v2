@@ -340,13 +340,16 @@ int main(void)
     CHECK(App_OnCanRx(&clear));
     App_Poll();
     CHECK(!hand_control.status.warningFlags && health->invalidFrameCount == 1);
+    /* The fault event and subsequent diagnostic Pings include pending joint warnings. */
+    hand_model_08.fingers[1]->controller.warning_code[2] = WARNING_TRAJ_ABORTED;
     rejectTx = true;
     CHECK(App_OnCanRx(&ping));
     App_Poll();
     CHECK(sent == 8 && !stops && hand_control.fault.source == HAND_FAULT_CAN_TX);
     CHECK(health->faultDetail == CAN_DETAIL_TX_SUBMIT_FAILED && !health->faultEventPending);
     CHECK(!health->txDropCount);
-    CHECK(!hand_control.status.warningFlags && !dxl_u16(lastFrame.data+3) && !lastFrame.data[5]);
+    CHECK(!hand_control.status.warningFlags && dxl_u16(lastFrame.data+3) == HAND_WARN_FINGER);
+    CHECK(!lastFrame.data[5]);
     CHECK(lastId == CANID_HAND_ERROR_RESP && lastFrame.data[0] == HAND_STATE_HALTED);
     CHECK(dxl_u16(lastFrame.data+1) == HAND_ERROR_CAN_TX && dxl_u16(lastFrame.data+6) == 0x0e00);
     CHECK(stage == 7 && hand_control.status.state == HAND_STATE_HALTED && enabled_mask() == 511);

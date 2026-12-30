@@ -12,10 +12,14 @@ void AppCan_Init(AppCanContext *context, HandModel *model, HandStatus *status,
     AppReport_Init(reports);
 }
 
-/* Zero on the wire means RUNNING. Never infer readiness from a missing status. */
-static HandStatus ping_status(const AppCanContext *context)
+CAN_Frame AppCan_BuildStatus(const HandModel *model, const HandStatus *status, bool event)
 {
-    return context->status ? *context->status : (HandStatus){.state = HAND_STATE_INITIALIZING};
+    /* Zero on the wire means RUNNING. Never infer readiness from a missing status. */
+    HandStatus report = status ? *status : (HandStatus){.state = HAND_STATE_INITIALIZING};
+    report.warningFlags &= (uint16_t)~HAND_WARN_FINGER;
+    if (Hand_HasFingerWarning(model))
+        report.warningFlags |= HAND_WARN_FINGER;
+    return AppCan_EncodeStatus(report, event);
 }
 
 static bool enqueue(AppCanContext *context, CAN_Frame frame)
@@ -44,7 +48,7 @@ bool AppCan_ProcessFrame(AppCanContext *context, const CAN_Frame *frame)
     AppCanMessage message;
     switch (AppCan_Decode(frame, &message)) {
     case CAN_PING:
-        return enqueue(context, AppCan_EncodeStatus(ping_status(context), false));
+        return enqueue(context, AppCan_BuildStatus(context->model, context->status, false));
     case CAN_SUBSCRIBE:
         AppReport_Subscribe(context->reports, message.report, message.command.mask,
                             message.frequency_hz);

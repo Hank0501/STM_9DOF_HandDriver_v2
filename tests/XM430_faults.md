@@ -73,7 +73,7 @@ CAN 通訊請另看 [`app_can.health`](../Hand_fault_handling.md#can-通訊狀�
 |---|---|
 | B0 | 0 正常、1 等待恢復、2 處理停機、3 已鎖定、4 初始化。過渡期間未必能即時回覆 |
 | B1～2 | 首次 Error，0 代表無致命錯誤 |
-| B3～4 | 整手 Warning。0x01 CRC、0x02 RX Timeout、0x04 封包格式、0x08 已恢復、0x10 TX 佇列丟包、0x20 無效 DLC、0x40 按鍵 |
+| B3～4 | 整手 Warning。0x01 CRC、0x02 RX Timeout、0x04 封包格式、0x08 已恢復、0x10 TX 佇列丟包、0x20 無效 DLC、0x40 按鍵、0x80 任一關節仍有警告 |
 | B5 | DXL 詳細碼，0 無、7 RX Timeout、8 UART、10 DMA 停收、13 CRC、19 Alert、20 Deadline、21 Recovery、23 Limit。數值見 [HandDetailCode](../My_Hand/hand_status.h)，轉換見 [detail_code](../My_Hand/hand_fault.c) |
 | B6～7 | 停機結果。bit 0～8 對應各軸已讀回 Torque Off，bit 9 已嘗試零電流，bit 10 零命令傳輸完成，bit 11 九軸已讀回零目標，bit 12 已轉入關扭矩備援 |
 
@@ -81,7 +81,11 @@ CAN 通訊請另看 [`app_can.health`](../Hand_fault_handling.md#can-通訊狀�
 
 ID 102 的 B0～4 維持手指資料，B5～7 保留且固定為 `00 00 00`。ID 103 維持原格式。驗收時可先觸發按鍵警告，確認 ID 101 的 B3 bit 6 已設為 1，且 ID 102 的保留欄位仍全為 0。
 
-ID 15 的 B0 bit 7 僅清整手警告，保留 `txDropCount` 與 `invalidFrameCount`，bit 0～2 沿用逐指行為。停機時 ID 15 無效。一般 TX 佇列滿會丟棄當筆並告警，持續 100 ms 無法將待送幀交給 Mailbox 則停機。一般控制僅接受標準資料框並檢查最小 DLC。
+[AppCan_BuildStatus()](../My_App/app_can.c) 在組 ID 100／101 時依各關節 `warning_code[j]` 計算 B3 bit 7（`HAND_WARN_FINGER`），不回寫 `hand_control.status.warningFlags`。可對照[離線回放](test_replay.c#L239)。拇指佇列滿時，ID 101 的 B3 bit 7 與拇指 ID 102 的 B4 對應關節位元均應為 1，該關節 ID 103 的 B6 bit 0 也應為 1。
+
+ID 15 的 B0 bit 7（`CAN_CLEAR_HAND_WARNING`）僅清整手累積警告，保留 `txDropCount`、`invalidFrameCount` 及關節警告。bit 0～2 清除所選手指的關節警告並將軌跡進度歸零。清除最後一個關節警告後，下一筆 Ping 回覆的 B3 bit 7 應為 0。停機時 ID 15 無效。
+
+一般 TX 佇列滿會丟棄當筆並告警，持續 100 ms 無法將待送幀交給 Mailbox 則停機。一般控制僅接受標準資料框並檢查最小 DLC。
 
 | Error（十六進位） | 原因 |
 |---|---|

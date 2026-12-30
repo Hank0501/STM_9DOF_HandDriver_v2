@@ -4,7 +4,7 @@
 
 **要知道機器手目前處於哪個狀態，在 Keil Watch 查看 `hand_control.status.state`。**
 
-[`hand_control`](My_App/app.c#L16) 是整手的 `HandControlContext`，其中的 [`status`](My_Hand/hand_control.h#L53) 是 `HandStatus` 結構。[`state`](My_Hand/hand_status.h#L93) 欄位的型別是 [`HandRunState`](My_Hand/hand_status.h#L8)，共有五個狀態。下表按開機後可能遇到的順序排列，數值也用於 [CAN ID 100／101 的 B0](My_App/app_can_codec.c#L108)。
+[`hand_control`](My_App/app.c#L16) 是整手的 `HandControlContext`，其中的 [`status`](My_Hand/hand_control.h#L53) 是 `HandStatus` 結構。[`state`](My_Hand/hand_status.h#L94) 欄位的型別是 [`HandRunState`](My_Hand/hand_status.h#L8)，共有五個狀態。下表按開機後可能遇到的順序排列，數值也用於 [CAN ID 100／101 的 B0](My_App/app_can_codec.c#L108)。
 
 | 值 | `hand_control.status.state` | 意義與進入時機 |
 |---:|---|---|
@@ -22,7 +22,7 @@
 致命故障    INITIALIZING、RUNNING 或 DEGRADED → STOPPING → HALTED
 ```
 
-**`state` 表示目前階段，`errorCode` 記錄首次致命故障，`warningFlags` 保留警告。** 例如回授發生一次 CRC 錯誤且允許略過時，`state` 會變成 `DEGRADED`，`errorCode` 仍為 0。復原成功後，`state` 回到 `RUNNING`，先前的 CRC 警告仍可查到。
+**`state` 表示目前階段，`errorCode` 記錄首次致命故障，`warningFlags` 保存整手累積警告。** 例如回授發生一次 CRC 錯誤且允許略過時，`state` 會變成 `DEGRADED`，`errorCode` 仍為 0。復原成功後，`state` 回到 `RUNNING`，先前的 CRC 警告仍可查到。
 
 ## 錯誤發生後的三種處理結果
 
@@ -46,10 +46,10 @@
 
 | 發生什麼事 | 哪段程式處理 | 哪裡留下紀錄 |
 |---|---|---|
-| 未支援的 CAN ID | [AppCan_ProcessFrame()](My_App/app_can.c#L31) 忽略大於 15 的 ID | 不設定警告，不增加無效幀計數。 |
+| 未支援的 CAN ID | [AppCan_ProcessFrame()](My_App/app_can.c#L35) 忽略大於 15 的 ID | 不設定警告，不增加無效幀計數。 |
 | 已支援的 ID，DLC 不符 | 同一函式在解碼前丟棄該幀，不套用命令 | `app_can.health.invalidFrameCount` 加一，`status.warningFlags` 加上 `0x20`。 |
-| 一般 TX 佇列放不下回覆 | [enqueue()](My_App/app_can.c#L21) 逐幀計數，[App_Poll()](My_App/app.c#L187) 記錄警告 | `app_can.health.txDropCount` 增加，`status.warningFlags` 加上 `0x10`。若既有待送幀持續 100 ms 無法提交，另觸發 `0x0502` 停機。 |
-| 單一關節的軌跡佇列滿 | [Finger_QueuePoint()](My_Finger/finger_runtime.c#L122) 拒絕新軌跡點 | 只將該指 `controller.warning_code[j]` 的 bit 0 設為 1，整手 `warningFlags` 可以仍為 0。 |
+| 一般 TX 佇列放不下回覆 | [enqueue()](My_App/app_can.c#L25) 逐幀計數，[App_Poll()](My_App/app.c#L187) 記錄警告 | `app_can.health.txDropCount` 增加，`status.warningFlags` 加上 `0x10`。若既有待送幀持續 100 ms 無法提交，另觸發 `0x0502` 停機。 |
+| 單一關節的軌跡佇列滿 | [Finger_QueuePoint()](My_Finger/finger_runtime.c#L122) 拒絕新軌跡點 | 該關節 `warning_code[j]` 的 bit 0 設為 1。下一次 Ping 回覆的 B3 bit 7 會是 1（[`HAND_WARN_FINGER`](#整手與關節警告)），控制照常執行。 |
 
 警告會累積。同一個警告位元也可能伴隨停機，例如 CRC 發生時先記 `0x01`，接著才判斷能否略過。清除方式見[整手與關節警告](#整手與關節警告)。
 
@@ -213,7 +213,7 @@
 
 停機時停用了一般 CAN 接收中斷通知，診斷改由前景直接讀取硬體 FIFO，不經一般 RX、TX 軟體佇列。模式切換、軌跡、力控及清警告等指令即使被讀到也不執行。
 
-例如上位機在停機後才連線，可以送出 **ID 0、DLC 0**。收到的 ID 101 與原本 ID 100 使用[相同的 8 bytes 狀態格式](#can-封包判讀)。回覆中的 `HALTED` 表示韌體已停止正常控制，還要看 `stopFlags` 才知道哪些停機動作已確認。可對照[傳送暫時無空位](tests/test_app.c#L153)及[事件送出失敗後重複 Ping](tests/test_app.c#L343)的測試。
+例如上位機在停機後才連線，可以送出 **ID 0、DLC 0**。收到的 ID 101 與原本 ID 100 使用[相同的 8 bytes 狀態格式](#can-封包判讀)。回覆中的 `HALTED` 表示韌體已停止正常控制，還要看 `stopFlags` 才知道哪些停機動作已確認。可對照[傳送暫時無空位](tests/test_app.c#L153)及[事件送出失敗後重複 Ping](tests/test_app.c#L345)的測試。
 
 ## 進入 Error_Handler
 
@@ -270,7 +270,7 @@
 | `pendingIrqFault` | 中斷交給前景的待處理來源。目前正常值 `HAND_FAULT_NONE`，CAN 接收異常時為 `HAND_FAULT_CAN_RX`。 |
 | `fault` | `HandFaultRecord` 保存首筆致命原因、單指或 DXL 細節，必要時補查硬體 Alert。 |
 | `stop` | `HandStopRecord` 保存停機嘗試、送出與逐軸確認。 |
-| `status` | `HandStatus` 對外摘要。`state` 表示運行階段，`errorCode` 表示致命分類，`dxlDetail` 表示底層結果，`warningFlags` 累積警告，`stopFlags` 摘要停機結果。後兩者都可同時設多個位元。 |
+| `status` | `HandStatus` 對外摘要。`state` 表示運行階段，`errorCode` 表示致命分類，`dxlDetail` 表示底層結果，`warningFlags` 累積整手事件（關節警告在組包時另行彙整），`stopFlags` 摘要停機結果。後兩者都可同時設多個位元。 |
 
 #### 時間與單輪結果
 
@@ -441,11 +441,11 @@
 | 4 | `CAN_DETAIL_TX_SUBMIT_FAILED` | 一般 TX 取出待送幀後，`Board_Send()` 回傳失敗。 | `0x0502` |
 | 5 | `CAN_DETAIL_TX_STALLED` | 一般 TX 仍有待送幀，前景檢查到連續至少 100 ms 未成功提交任何一幀。 | `0x0502` |
 
-[AppCan_Init()](My_App/app_can.c#L6) 將七個欄位歸零。兩個計數器到 `UINT32_MAX` 即停止累加，ID 15 的 B0 bit 7 只清除整手警告，保留累計值。停機後的 [fault_poll()](#fault_poll-在停機後做什麼) 不再更新這兩個計數器或改寫故障明細。明細只保存在 RAM，ID 100／101 仍使用原本的 8 bytes，CAN RX／TX 故障的 B5 維持 0。
+[AppCan_Init()](My_App/app_can.c#L6) 將七個欄位歸零。兩個計數器到 `UINT32_MAX` 即停止累加，ID 15 的 B0 bit 7 只清除整手累積警告，保留關節警告及計數器的值。停機後的 [fault_poll()](#fault_poll-在停機後做什麼) 不再更新這兩個計數器或改寫故障明細。明細只保存在 RAM，ID 100／101 仍使用原本的 8 bytes，CAN RX／TX 故障的 B5 維持 0。
 
 ### 整手與關節警告
 
-`status.warningFlags` 以位元累積事件。警告可和致命錯誤同時存在，也可能在恢復正常後保留。只看警告無法判斷目前是否停機。
+**Watch 與 CAN 讀到的警告可能不同。** `hand_control.status.warningFlags` 保存下表 bit 0～6 的累積事件。每次產生 ID 100 或 101 時，[AppCan_BuildStatus()](My_App/app_can.c#L15) 複製 `status`，再依各關節的警告設定副本的 bit 7。這一步不回寫 `hand_control.status`，也不改變 `state` 或 `errorCode`。警告可與致命故障並存，判斷是否停機要看 `state`。
 
 | 遮罩 | 整手警告 | 設定時機 |
 |---|---|---|
@@ -454,10 +454,13 @@
 | `0x04` | `HAND_WARN_DXL_FRAME` | 控制讀取回報 Header 或 Length 錯誤。 |
 | `0x08` | `HAND_WARN_DXL_RECOVERED` | 略過後首次完成一整輪有效控制。 |
 | `0x10` | `HAND_WARN_CAN_TX_DROP` | Ping 回覆或訂閱回報無法加入 TX 佇列。持續無法送出另有 TX 停機條件。 |
-| `0x20` | `HAND_WARN_CAN_INVALID` | [AppCan_ProcessFrame()](My_App/app_can.c#L31) 發現已處理 ID 的 DLC 不符。ID 大於 15 直接忽略。 |
+| `0x20` | `HAND_WARN_CAN_INVALID` | [AppCan_ProcessFrame()](My_App/app_can.c#L35) 發現已處理 ID 的 DLC 不符。ID 大於 15 直接忽略。 |
 | `0x40` | `HAND_WARN_BUTTON` | 前景首次觀察到 PA0 按鍵。只記錄一次，不觸發停機。 |
+| `0x80` | `HAND_WARN_FINGER` | 組包時，任一手指的任一有效關節仍有 `warning_code[j] != 0`。全部清除後，下次組包此位元即為 0。 |
 
-[單指程式](My_Finger/finger_runtime.c#L71) 另有 `model->fingers[i]->controller.warning_code[j]`，每個關節獨立累積，不會自動併入整手警告或呼叫 `latch()`。
+[單指程式](My_Finger/finger_runtime.c#L71) 將下表的警告分別累積在 `model->fingers[i]->controller.warning_code[j]`。關節警告本身不會觸發 `latch()` 或主動發送 ID 100。即使軌跡已恢復正常，只要警告碼尚未清除，`HAND_WARN_FINGER` 就會保留。
+
+[Hand_HasFingerWarning()](My_Hand/hand_command.c#L86) 逐指檢查，與 ID 102 共用 [finger_warning_mask()](My_Hand/hand_command.c#L77)，只檢查 `j < joint_num` 的關節。`HAND_WARN_FINGER` 只表示有警告，實際原因要讀 ID 103。例如關節碼 `0x01` 表示佇列滿，回報到整手的是 `0x80`，避免和整手的 CRC 警告 `0x01` 混淆。
 
 | 遮罩 | 關節警告 | 設定時機 |
 |---|---|---|
@@ -465,7 +468,15 @@
 | `0x02` | `WARNING_NO_TRAJ_IN_QUEUE` | 進入位置模式或啟用軌跡時，無法取得第一段。 |
 | `0x04` | `WARNING_TRAJ_ABORTED` | 位置控制的軌跡進度介於 0.01 與 0.9999 之間，且佇列已停用。 |
 
-正常處理 CAN 命令時，**ID 15 的 B0** 可組合多個位元。bit 7 清除整手 `warningFlags`，bit 0～2 清除所選手指的關節警告並將該指各關節軌跡進度歸零。這不會清除 `fault`、`stop`、通訊次數或時限。`HALTED` 期間不處理 ID 15。
+**清除時要看 ID 15 的 B0。** 命令的 `CAN_CLEAR_HAND_WARNING` 與回報的 `HAND_WARN_FINGER` 數值同為 `0x80`，分屬不同封包，含義如下。
+
+| ID 15 B0 | 執行結果 |
+|---|---|
+| `0x80`（bit 7） | 只清除 `hand_control.status.warningFlags`。仍有關節警告時，下一次 Ping 的 B3 bit 7 仍為 1。 |
+| `0x01`、`0x02`、`0x04`（bit 0～2） | 分別選擇拇指、食指、中指，可組合使用。[Finger_ClearWarnings()](My_Finger/finger_runtime.c#L163) 清除所選手指各關節的警告並將軌跡進度歸零。整手累積警告保持原值。 |
+| `0x87` | 同時清除整手累積警告與三指關節警告，三指軌跡進度歸零。 |
+
+ID 15 不會清除 `fault`、`stop`、通訊次數或時限。`HALTED` 期間不處理 ID 15，故障通知與停機後的 Ping 仍會彙整關節警告。
 
 ### HandStopRecord 如何轉成 stopFlags
 
@@ -494,7 +505,7 @@
 |---|---|
 | B0 | `status.state` |
 | B1～2 | `status.errorCode` |
-| B3～4 | `status.warningFlags` |
+| B3～4 | [警告旗標](#整手與關節警告)。B3 bit 0～6 為整手累積警告，bit 7 為組包當下的 `HAND_WARN_FINGER`。B4 為高位元組。 |
 | B5 | `status.dxlDetail`。手指控制失敗（`0x0402`）沒有 DXL 錯誤，這個 byte 為 `0x00`。 |
 | B6～7 | `status.stopFlags` |
 
@@ -514,7 +525,14 @@
 2. 前景的 `AppCan_ProcessFrame()` 發現至少需要 2 bytes，跳過解碼。手指的模式命令沒有更新，`invalidFrameCount` 從 0 變為 1，`warningFlags = 0x20`。
 3. 下一拍照常控制，`state = RUNNING`、`errorCode = 0`。再送 ID 15、B0 = `0x80` 後，警告歸零，計數仍為 1。可對照 [test_app.c](tests/test_app.c#L335)。
 
-**若是關節警告，清除的位元不同。** [軌跡佇列測試](tests/test_replay.c#L348) 在軌跡佇列已滿時再送一筆 ID 3，`Finger_QueuePoint()` 將拇指第一關節的 `warning_code[0]` 設上 `0x01`。送 ID 15、B0 = `0x01` 才會清除拇指的關節警告，並將該指各關節軌跡進度歸零。
+**若同時有關節警告，清除結果會不同。** [回放測試](tests/test_replay.c#L239) 讓拇指第一關節的軌跡佇列滿，再送一筆 DLC 不足的命令。每一步都重新送 ID 0 查詢。
+
+| 操作 | Watch 的 `status.warningFlags` | ID 101 的 B3 | 原因 |
+|---|---|---|---|
+| 拇指 `warning_code[0] = 0x01`，同時發生無效 DLC | `0x20` | `0xA0` | `0x20` 與關節警告摘要 `0x80` 做位元 OR。 |
+| 送 ID 15，B0 = `0x80` | `0x00` | `0x80` | 無效 DLC 警告已清，拇指仍有警告。 |
+| 中指第三關節也出現軌跡中止警告，再送 ID 15，B0 = `0x01` | `0x00` | `0x80` | 拇指已清，中指仍有警告。中指 ID 102 的 B4 為 `0x04`，ID 103 的關節 2 回報 B6～7 為 `04 00`。 |
+| 送 ID 15，B0 = `0x04` | `0x00` | `0x00` | 最後一個關節警告已清，無須再送 `0x80`。 |
 
 ### 一次 CRC 後恢復控制
 
@@ -603,7 +621,7 @@ App_Poll()
 |---|---|---|
 | [RX 佇列滿](tests/test_app.c#L245) | 中斷先寫 `app_can.health.faultDetail = 2` 和 `pendingIrqFault = HAND_FAULT_CAN_RX`。此刻 `fault.source` 仍可能是 `HAND_FAULT_NONE`。 | 前景鎖定 `0x0501` → 停用正常收發 → 診斷改從硬體 FIFO 取 Ping。ID 100 的 B5 仍為 0。 |
 | [TX 佇列滿且 Mailbox 一直忙碌](tests/test_app.c#L210) | 新回覆入列失敗，`txDropCount` 加一、警告 `0x10`，控制繼續。 | 已有待送幀連續 100 ms 無法提交 → 鎖定 `0x0502`、明細 5 → Mailbox 有空位才嘗試送事件。 |
-| [一般 TX 直接提交失敗](tests/test_app.c#L343) | `Board_Send()` 回傳 false。 | 立即鎖定 `0x0502`、明細 4。若 ID 100 的提交也失敗，該事件不再重送。之後 Mailbox 恢復仍可回覆 Ping。 |
+| [一般 TX 直接提交失敗](tests/test_app.c#L345) | `Board_Send()` 回傳 false。 | 立即鎖定 `0x0502`、明細 4。若 ID 100 的提交也失敗，該事件不再重送。之後 Mailbox 恢復仍可回覆 Ping。 |
 | [Bus-off 與 RX 錯誤同時待處理](tests/test_app.c#L236) | `App_Poll()` 先檢查到 Bus-off，再查看中斷紀錄。 | `0x0503` 先鎖定，停機後 `faultDetail = 0`。Bus-off 期間 `fault_poll()` 直接返回，`faultEventPending` 保留。 |
 
 ### 同樣是 CAN 啟動失敗卻停在不同位置

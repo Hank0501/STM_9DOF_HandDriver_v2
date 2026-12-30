@@ -69,7 +69,7 @@ typedef enum {
     HAND_DETAIL_UNKNOWN            = 255,
 } HandDetailCode;
 
-/* Accumulated events. A warning may remain set after recovery. */
+/* Bits 0..6 accumulate in HandStatus. Bit 7 is derived for each report. */
 enum {
     HAND_WARN_DXL_CRC        = 0x01,
     HAND_WARN_DXL_RX_TIMEOUT = 0x02,
@@ -77,7 +77,8 @@ enum {
     HAND_WARN_DXL_RECOVERED  = 0x08,
     HAND_WARN_CAN_TX_DROP    = 0x10,
     HAND_WARN_CAN_INVALID    = 0x20,
-    HAND_WARN_BUTTON         = 0x40
+    HAND_WARN_BUTTON         = 0x40,
+    HAND_WARN_FINGER         = 0x80  /* Any active joint has a warning. */
 };
 
 /* Bits 0..8 follow the axis map. Confirmations require register readback. */
