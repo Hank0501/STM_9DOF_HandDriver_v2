@@ -37,6 +37,7 @@ struct HandControlContext {
     DXL_Group group;
     DXL_ReadMode readMode;
     bool (*sampleQuiet)(void);
+    bool (*buttonPressed)(void);
 
     uint8_t startupMotorId; /* Nonzero during an individual startup transaction. */
     uint16_t torqueOnMask;

@@ -38,6 +38,8 @@ typedef enum {
     HAND_ERROR_CAN_TX              = 0x0502,
     HAND_ERROR_CAN_BUS_OFF         = 0x0503,
     HAND_ERROR_CAN_START           = 0x0504,
+
+    HAND_ERROR_BUTTON              = 0x0601,
 } HandErrorCode;
 
 /* Stable detail values, independent of the DXL library's enum order. */
@@ -69,7 +71,7 @@ typedef enum {
     HAND_DETAIL_UNKNOWN            = 255,
 } HandDetailCode;
 
-/* Bits 0..6 latch hand events. Bit 7 mirrors uncleared joint warnings. */
+/* Bits 0..5 latch hand events. Bit 6 is reserved. Bit 7 mirrors joint warnings. */
 enum {
     HAND_WARN_DXL_CRC        = 0x01,
     HAND_WARN_DXL_RX_TIMEOUT = 0x02,
@@ -77,7 +79,6 @@ enum {
     HAND_WARN_DXL_RECOVERED  = 0x08,
     HAND_WARN_CAN_TX_DROP    = 0x10,
     HAND_WARN_CAN_INVALID    = 0x20,
-    HAND_WARN_BUTTON         = 0x40,
     HAND_WARN_FINGER         = 0x80  /* Any active joint has a warning. */
 };
 

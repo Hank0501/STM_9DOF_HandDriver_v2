@@ -22,6 +22,9 @@ static bool haveFrame, bootFault, diagnosticStarted, busOff, rxOverrun;
 static unsigned quietCalls;
 static unsigned recoveryLedWrites, haltedLedWrites;
 static bool recoveryLedOn;
+static unsigned expectedStopStage = 6;
+static uint16_t expectedEnabled = HAND_ALL_AXES;
+static unsigned buttonSamples;
 
 static void tick(void)
 {
@@ -70,7 +73,7 @@ bool Board_ConfigureCAN(void)
     return true;
 }
 
-void Board_DelayMs(uint32_t ms)
+void Board_WaitStartupMs(uint32_t ms)
 {
     if (stage == 2 && ms == 500 && enabled_mask() == 0)
         stage = 3;
@@ -78,6 +81,10 @@ void Board_DelayMs(uint32_t ms)
         stage = 4;
     else
         f.orderingFault = true;
+#ifdef TEST_BUTTON_WAIT
+    if (ms == TEST_BUTTON_WAIT)
+        button = true;
+#endif
 }
 
 bool Board_StartCAN(void)
@@ -98,7 +105,15 @@ bool Board_StartTimers(uint32_t controlPeriodUs)
     return true;
 }
 
-bool Board_ButtonPressed(void) { return button; }
+bool Board_ButtonPressed(void)
+{
+    ++buttonSamples;
+#ifdef TEST_BUTTON_ENABLE
+    if (stage == 3 && enabled_mask() == 7)
+        button = true;
+#endif
+    return button;
+}
 bool Board_CanBusOff(void) { return busOff; }
 bool Board_CanRxOverrun(void) { return rxOverrun; }
 bool Board_SampleBusQuiet(void) { return true; }
@@ -125,7 +140,7 @@ bool Board_Send(CAN_Frame *frame)
         f.orderingFault = true;
     if (stage == 7 && haltedLedWrites != 1)
         f.orderingFault = true;
-    if (stage == 7 && !bootFault && (zeroWrites != 1 || hand_control.stop.zeroCurrentMask != 511))
+    if (stage == 7 && expectedStopStage == 6 && (zeroWrites != 1 || hand_control.stop.zeroCurrentMask != 511))
         f.orderingFault = true;
     lastFrame = *frame;
     ++sent;
@@ -139,7 +154,8 @@ bool Board_Send(CAN_Frame *frame)
 
 void Board_StopIO(void)
 {
-    if (stage != (bootFault ? 1u : 6u) || stops || enabled_mask() != (bootFault ? 0 : 511))
+    if (stage != expectedStopStage || stops || enabled_mask() != expectedEnabled ||
+        hand_control.status.state != HAND_STATE_STOPPING)
         f.orderingFault = true;
     stage = 7;
     stoppingHand = true;
@@ -167,17 +183,67 @@ void Board_Fatal(void)
     stage = 8;
 }
 
+#if defined(TEST_BUTTON_BOOT) || defined(TEST_BUTTON_ENABLE) || defined(TEST_BUTTON_WAIT) || \
+    defined(TEST_BUTTON_RUNNING) || defined(TEST_BUTTON_DEGRADED)
+static int check_button_stop(uint8_t warnings)
+{
+    bool startup = expectedStopStage != 6;
+    uint16_t flags = startup ? 0x01ff : 0x0e00;
+    const uint8_t expected[8] = {3, 1, 6, warnings, 0, 0, (uint8_t)flags, (uint8_t)(flags >> 8)};
+    CHECK(stage == 7 && !f.orderingFault && diagnosticStarted == startup);
+    CHECK(hand_control.status.state == HAND_STATE_HALTED && haltedLedWrites == 1);
+    CHECK(hand_control.fault.source == HAND_FAULT_BUTTON && hand_control.fault.dxlResult == DXL_OK);
+    CHECK(hand_control.status.errorCode == HAND_ERROR_BUTTON && hand_control.status.warningFlags == warnings);
+    CHECK(stops == (unsigned)startup && zeroWrites == (unsigned)!startup);
+    CHECK(enabled_mask() == (startup ? 0 : HAND_ALL_AXES));
+    CHECK(sent == 1 && lastId == CANID_HAND_ERROR_RESP && !memcmp(lastFrame.data, expected, 8));
+    uint32_t transactions = f.txCalls;
+    button = false;
+    diagFrame = (CAN_Frame){CANID_CLEAR_WARNING, 1, {CAN_CLEAR_HAND_WARNING}};
+    haveFrame = true;
+    tick();
+    App_Poll();
+    CHECK(!haveFrame && sent == 1 && hand_control.status.state == HAND_STATE_HALTED);
+    button = true;
+    diagFrame = (CAN_Frame){CANID_PING_REQ, 0, {0}};
+    haveFrame = true;
+    App_Poll();
+    CHECK(sent == 2 && lastId == CANID_PING_RESP && !memcmp(lastFrame.data, expected, 8));
+    CHECK(f.txCalls == transactions && haltedLedWrites == 1 && !f.orderingFault);
+    return 0;
+}
+#endif
+
 int main(void)
 {
-#ifdef TEST_BOOT_FAULT
+#ifdef TEST_BUTTON_MONITOR
+    CHECK(APP_BUTTON_ESTOP_ENABLE == 0);
+    button = true; /* Held from reset through normal control and a TX fault. */
+#elif defined(TEST_BOOT_FAULT)
     bootFault = true;
     missing = 4;
     mailboxBusy = true;
+    expectedStopStage = 1;
+    expectedEnabled = 0;
+#elif defined(TEST_BUTTON_BOOT)
+    button = true;
+    expectedStopStage = 1;
+    expectedEnabled = 0;
+#elif defined(TEST_BUTTON_WAIT)
+    expectedStopStage = TEST_BUTTON_WAIT == 500 ? 3 : 4;
+    expectedEnabled = TEST_BUTTON_WAIT == 500 ? 0 : HAND_ALL_AXES;
+#elif defined(TEST_BUTTON_ENABLE)
+    expectedStopStage = 3;
+    expectedEnabled = 7;
 #endif
     CHECK(hand_control.status.state == HAND_STATE_INITIALIZING);
     AppCanHealth *health = &app_can.health;
     CHECK(!health->started && !health->faultEventPending);
     App_Init();
+#if defined(TEST_BUTTON_BOOT) || defined(TEST_BUTTON_ENABLE) || defined(TEST_BUTTON_WAIT)
+    CHECK(!writes && fastReads == (expectedStopStage == 1 ? 0u : 2u));
+    return check_button_stop(0);
+#endif
     if (bootFault) {
         CHECK(stage == 7 && !f.orderingFault && diagnosticStarted && !sent);
         CHECK(haltedLedWrites == 1 && !recoveryLedWrites);
@@ -200,10 +266,36 @@ int main(void)
     CHECK(!health->txDropCount && !health->invalidFrameCount && health->faultDetail == CAN_DETAIL_NONE);
     CHECK(hand_control.status.state == HAND_STATE_RUNNING && enabled_mask() == 511);
     CHECK(hand_control.status.errorCode == HAND_ERROR_NONE && !hand_control.status.warningFlags);
+#ifdef TEST_BUTTON_MONITOR
+    CHECK(button && buttonSamples);
+    buttonSamples = 0;
+#endif
     CHECK(app_can.status == &hand_control.status);
     CHECK(hand_control.model == &hand_model_08 && app_can.model == hand_control.model);
     CHECK(app_can.tx_queue == &can_tx_queue && app_can.reports == finger_report);
     CAN_Frame ping = {CANID_PING_REQ, 8, {0}};
+#ifdef TEST_BUTTON_RUNNING
+    CHECK(App_OnCanRx(&ping));
+    tick();
+    button = true;
+    App_Poll();
+    CHECK(!writes && fastReads == 3); /* No normal read or Ping response before the stop. */
+    return check_button_stop(0);
+#elif defined(TEST_BUTTON_DEGRADED)
+    /* Recovery requires a previous successful output that is safe to hold. */
+    tick();
+    App_Poll();
+    CHECK(writes == 1 && hand_control.dxlComm.previousAllowed);
+    corrupt = true;
+    tick();
+    App_Poll();
+    CHECK(hand_control.status.state == HAND_STATE_DEGRADED && hand_control.dxlComm.recoveryPending);
+    corrupt = false;
+    button = true;
+    App_Poll();
+    CHECK(!hand_control.dxlComm.recoveryCount && fastReads == 5 && writes == 1);
+    return check_button_stop(HAND_WARN_DXL_CRC);
+#endif
     /* Mode markers at slots 4 and 5 distinguish the per-poll RX budget. */
     CAN_Frame marker = {CANID_FINGER_MODE, 8, {0, FINGER_POS_CTRL}};
     for (unsigned i = 0; i < 3; ++i)
@@ -216,6 +308,10 @@ int main(void)
     tick();
     App_Poll();
     CHECK(writes == 1 && !sent);
+#ifdef TEST_BUTTON_MONITOR
+    CHECK(buttonSamples && hand_control.status.state == HAND_STATE_RUNNING);
+    CHECK(hand_control.fault.source == HAND_FAULT_NONE && !hand_control.status.warningFlags);
+#endif
     CHECK(hand_model_08.fingers[0]->controller.control_mode_buffer == FINGER_IDLE);
     mailboxBusy = true;
     App_Poll();
@@ -360,11 +456,10 @@ int main(void)
     CHECK(finger_report[0].finger_state.tick_count == 19);
     CHECK(!finger_report[0].joint_state.enabled && !finger_report[1].finger_state.enabled);
     App_OnReportTick();
-    button = true;
     App_Poll();
     CHECK(finger_report[0].finger_state.tick_count == 0);
     CHECK(sent == 6 && lastId == CANID_FINGER_STATE_RESP);
-    CHECK(hand_control.status.warningFlags == HAND_WARN_BUTTON);
+    CHECK(!hand_control.status.warningFlags);
     CHECK(!stops && enabled_mask() == 511);
     CHECK(!lastFrame.data[5] && !lastFrame.data[6] && !lastFrame.data[7]);
     CAN_Frame clear = {CANID_CLEAR_WARNING, 1, {CAN_CLEAR_HAND_WARNING}};
@@ -400,6 +495,7 @@ int main(void)
     CHECK(stage == 7 && hand_control.status.state == HAND_STATE_HALTED && enabled_mask() == 511);
     CHECK(zeroWrites == 1 && !f.orderingFault);
     CAN_Frame event = lastFrame;
+    button = true; /* A later press must not replace the original TX fault. */
     rejectTx = false; /* ID 100 was lost, the master can query repeatedly. */
     for (uint32_t id = 1; id <= 15; ++id) {
         diagFrame = (CAN_Frame){id, 8, {7,2,3,4,5,6,7,8}};

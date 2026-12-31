@@ -28,7 +28,6 @@ float goal_current_list[HAND_AXIS_COUNT];
 volatile int time_pass;
 
 static void halt_on_fault(void);
-static bool buttonSeen;
 
 /* One pass of the terminal loop in main(). Never dispatch normal commands
  * or touch the DXL bus here. Even a failed notification leaves Ping usable. */
@@ -54,6 +53,7 @@ void App_Init(void)
 {
   DXL_BusConfig busConfig;
   hand_control.sampleQuiet = Board_SampleBusQuiet;
+  hand_control.buttonPressed = Board_ButtonStopRequested;
   hand_control.bus = Board_Init(&busConfig);
   if (!Hand_Attach(&hand_control, &busConfig, myServoList) ||
       !Hand_Prepare(&hand_control, HAND_TRY_FAST_SYNC_READ)) {
@@ -71,13 +71,13 @@ void App_Init(void)
     halt_on_fault();
     return;
   }
-  Board_DelayMs(500);
+  Board_WaitStartupMs(500);
 
-  if (!Hand_Enable(&hand_control)) {
+  if (Hand_CheckAndLatchFaults(&hand_control) || !Hand_Enable(&hand_control)) {
     halt_on_fault();
     return;
   }
-  Board_DelayMs(100);
+  Board_WaitStartupMs(100);
 
   // Reseed position, observer and velocity history after the startup delays.
   if (!Hand_ReadInitialFeedback(&hand_control)) {
@@ -95,6 +95,10 @@ void App_Init(void)
   }
   if (!Board_StartTimers(HAND_PERIOD_US)) {
     Hand_Fail(&hand_control, HAND_FAULT_TIMER, DXL_OK);
+    halt_on_fault();
+    return;
+  }
+  if (Hand_CheckAndLatchFaults(&hand_control)) {
     halt_on_fault();
     return;
   }
@@ -156,12 +160,6 @@ void App_Poll(void)
     return;
   }
 
-  // Retain the existing button status indication (the input is noisy).
-  if (!buttonSeen && Board_ButtonPressed()) {
-    buttonSeen = true;
-    hand_control.status.warningFlags |= HAND_WARN_BUTTON;
-  }
-
   if (Hand_IsControlDue(&hand_control))
   {
     HandRunState previousState = hand_control.status.state;
@@ -194,7 +192,11 @@ void App_Poll(void)
       hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;
   }
   for (int report = 0; report < REPORT_COUNT; ++report) {
-    if (Hand_IsControlDue(&hand_control) || Hand_CheckAndLatchFaults(&hand_control))
+    if (Hand_CheckAndLatchFaults(&hand_control)) {
+      halt_on_fault();
+      return;
+    }
+    if (Hand_IsControlDue(&hand_control))
       return;
     if (!AppCan_QueueReports(&app_can, (HandReportType)report))
       hand_control.status.warningFlags |= HAND_WARN_CAN_TX_DROP;

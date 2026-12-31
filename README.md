@@ -36,7 +36,7 @@ STM32F407 透過 CAN 接收手指命令，透過 USART6 操作九顆 XM430。馬
 ```text
 main.c
   └─ My_App/app.c                        開機、前景排程、停機入口
-       ├─ app_port.h                     板級服務宣告，由 main.c 實作
+       ├─ app_port.h                     板級服務宣告與 PA0 急停開關
        ├─ My_CANBus/my_canbus.c          通用 CAN_Frame 與佇列
        ├─ app_report.c                   TIM7 計數、訂閱設定與到期判斷
        ├─ app_can.c                      指令分派、套用訂閱、回報入列
@@ -99,23 +99,34 @@ main.c
 | 事件或資源 | main.c 的責任 | 接收端 |
 |---|---|---|
 | USART6 與 PD15 | 持有常駐 `dxl`，`Board_Init` 提供匯流排及 `DXL_BusConfig` | `App_Init` 使用 `Hand_Attach` 建立馬達群組 |
-| PD11～PD14 指示燈 | [Board_SetRecoveryLed](Core/Src/main.c#L308) 控制 PD11 亮滅。[Board_SetHaltedLeds](Core/Src/main.c#L313) 一次拉高四腳，保留 PD15 | `DEGRADED` 期間 PD11 持續亮，回到 `RUNNING` 時熄滅。`HALTED` 四燈恆亮，`Error_Handler()` 四燈快閃。詳見[燈號判讀](Hand_fault_handling.md#led-燈號判讀) |
+| PD11～PD14 指示燈 | [Board_SetRecoveryLed](Core/Src/main.c#L319) 控制 PD11 亮滅。[Board_SetHaltedLeds](Core/Src/main.c#L324) 一次拉高四腳，保留 PD15 | `DEGRADED` 期間 PD11 持續亮，回到 `RUNNING` 時熄滅。`HALTED` 四燈恆亮，`Error_Handler()` 四燈快閃。詳見[燈號判讀](Hand_fault_handling.md#led-燈號判讀) |
 | TIM6 | 核對週期，清除計數及更新旗標，在啟用中斷前傳入 TIM2 起始時間 | [app.h](My_App/app.h) 的 `App_OnControlStart`、`App_OnControlTick` |
 | TIM7 | 每 500 µs 通知一次 | `App_OnReportTick` 更新訂閱計數 |
 | CAN1 FIFO0 | 讀取硬體幀，FIFO 溢位、讀取或入列失敗時停止 RX 通知 | `App_OnCanRx` 複製到佇列，`App_OnCanRxFault(detail)` 記錄明細並通知前景 |
-| PA0 | 記錄按鍵中斷並提供讀取服務 | `App_Poll` 查詢 `Board_ButtonPressed` |
+| PA0 / K1 | 下拉輸入，上升沿中斷或讀到高電位即鎖存 | `Hand_CheckAndLatchFaults` 透過 `Board_ButtonStopRequested` 檢查外部急停 |
 | UART TX 完成、錯誤、RX 取消完成 | 在 callback 內立即轉交對應的 DXL 事件 | `DXL_OnTxComplete`、`DXL_OnUartError`、`DXL_OnRxStopped`，維持切向時序 |
 
 換板時先改 CubeMX 與 `main.c` 的接線和板級實作。板級程式不直接讀寫 `HandControlContext` 或 App 的佇列索引。新增模組檔案優先採用所在目錄的前綴，例如 `My_App/app_can.c`。原有 `my_can_table.h`、`my_canbus.c` 等沿用舊名。手部訂閱和編解碼使用手指遮罩、物理量及 `HandCommand`，所以歸在 `My_App`。`My_CANBus` 可在沒有手部標頭的專案單獨使用。
 
+### PA0 急停開關
+
+[My_App/app_port.h](My_App/app_port.h#L10) 的 `APP_BUTTON_ESTOP_ENABLE` 同時控制前景故障判斷和開機等待。預設為 `1`。兩種組態都保留 PA0 上升沿中斷與高電位取樣，Keil Watch 可觀察 `exc_btn_isPressed`。旗標鎖存至 Reset。
+
+| 建置值 | 按鈕觸發後 | 開機等待 |
+|---|---|---|
+| `1`（預設） | 若為首次故障，鎖定 `HAND_ERROR_BUTTON`（`0x0601`）並執行標準停機 | 可提前結束 |
+| `0`（僅供隔離測試） | 僅記錄旗標，無按鈕警告或錯誤，其他故障照常處理 | 完整執行 `HAL_Delay(500)`、`HAL_Delay(100)` |
+
+如需暫時觀察輸入，可在獨立測試 Target 的編譯器 Define 設定 `APP_BUTTON_ESTOP_ENABLE=0`。請對整個 Target 套用相同設定並完整重建。移除覆寫後重建即可恢復預設。**關閉時即使按住 PA0 也會繼續啟用馬達扭矩**，只在模擬環境或動力已隔離的測試台使用。正式上板前確認已恢復 `1` 並完成[急停驗收](tests/XM430_faults.md#pa0-外部急停驗收)。
+
 ### 啟動與每輪控制
 
 1. `Board_Init` 啟動 TIM2 微秒時計。`Hand_Attach` 按 `axes[]` 建立群組。`Hand_Prepare` 探測所有軸、選擇 Standard 或 Fast、試讀整組、設定電流模式、驗證零電流並取得回饋。
-2. 以回饋初始化角度、速度及 ESO，初始化 CAN 佇列與 Filter。等待 500 ms 後逐軸啟用扭矩並讀回，等待 100 ms 後再用新回饋初始化歷史。接著啟動 CAN 和計時器。
+2. 以回饋初始化角度、速度及 ESO，初始化 CAN 佇列與 Filter。等待 500 ms 後逐軸啟用扭矩並讀回，等待 100 ms 後再用新回饋初始化歷史。預設兩段等待都可被 PA0 中止。未觸發故障才繼續啟動 CAN 和計時器。
 3. TIM6 每 1,700 µs 發布輪次與預定時間。前景先檢查故障，再執行到期的 `Hand_Step`。相對預定時刻的讀取、運算與寫入期限為 850、1,450、1,630 µs，剩餘 70 µs。這些是預算，實際耗時須上板量測。
 4. [Hand_ReadFeedback](My_Hand/hand_xm430.c) 一次讀取每軸位址 126～135 的 10 bytes。整組成功才更新。[Hand_ApplyFeedback](My_Hand/hand_feedback.c) 依匯流排順序留下三組監控陣列，再按軸表把位置與電流交給 [Finger_UpdateJoint](My_Finger/finger_runtime.c)。控制速度沿用角度差分與低通濾波。
 5. `Hand_Compute` 依序更新九軸回饋、各指重力、各指動力學、各指控制、各指電流，最後按軸表組成 `goal_current_list`。由 `Hand_WriteCurrents` 呼叫 `XM430_SyncWriteGoalCurrent`。
-6. 若回授讀取失敗且允許略過，前景暫緩一般 CAN 收發，在等待下一拍時呼叫 [Hand_MonitorDxlRecovery](My_Hand/hand_fault.c#L130) 監測匯流排安靜時間及回授、輸出時效。下一拍由 `Hand_Step` 呼叫 [Hand_TryRecoverDxlBus](My_Hand/hand_fault.c#L148)，復原成功後才重新讀取回授。
+6. 若回授讀取失敗且允許略過，前景暫緩一般 CAN 收發，在等待下一拍時呼叫 [Hand_MonitorDxlRecovery](My_Hand/hand_fault.c#L131) 監測匯流排安靜時間及回授、輸出時效。下一拍由 `Hand_Step` 呼叫 [Hand_TryRecoverDxlBus](My_Hand/hand_fault.c#L149)，復原成功後才重新讀取回授。
 7. 沒有到期的控制工作且未等待復原時，每次 `App_Poll` 最多取 4 筆 CAN RX，依序處理手指、關節、感測器回報，最後最多送 3 筆 CAN TX。各筆收發及各類回報之間重新檢查控制輪次和故障。CAN RX 中斷只搬資料，每次最多 3 筆。TIM7 每 0.5 ms 更新已訂閱的計數器。
 
 ## 修改扭矩與電流命令
@@ -198,12 +209,16 @@ main.c
 
 各模組回報自己的狀態。軌跡佇列滿、首點無效等保留在單指 `warning_code[j]`。單指控制失敗回傳 `FingerResult`。CAN 中斷先在 `app_can.health.faultDetail` 記錄接收故障明細，再將 `hand_control.pendingIrqFault` 設為 `HAND_FAULT_CAN_RX` 並停止 RX 通知。只有前景會鎖存整手故障與執行停機交易。
 
-1. [Hand_CheckAndLatchFaults](My_Hand/hand_fault.c#L229) 檢查待處理的中斷故障與 DXL UART 錯誤，回傳是否已有致命故障。整手只鎖定第一筆。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
-2. App 層的私有函式 [halt_on_fault](My_App/app.c#L229) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。進入 `HALTED` 後點亮四顆 LED，再由 [service_halted_can](My_App/app.c#L35) 嘗試送出一次 ID 100，並回覆 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
-3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。啟動未完成或硬體 Alert 直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
+1. [Hand_CheckAndLatchFaults](My_Hand/hand_fault.c#L230) 依序檢查外部急停、待處理的 CAN RX 中斷故障與 DXL UART 錯誤，回傳是否已有致命故障。整手只鎖定第一筆。`Hand_Fail` 記錄來源與 DXL 結果。`Hand_FailFingerControl` 保留發生錯誤的 `fault.fingerIndex`（從 0 起算）和 `fault.fingerResult`。兩條路徑都保留當時最近一筆交易的 `fault.dxlDiag`，後續停機讀寫不會覆寫它。
+2. App 層的私有函式 [halt_on_fault](My_App/app.c#L231) 統一處理致命故障的停機流程。它先停用 TIM6、TIM7 的更新中斷與一般 CAN 接收通知，再由 `Hand_StopOnFault` 執行停機。進入 `HALTED` 後點亮四顆 LED，再由 [service_halted_can](My_App/app.c#L34) 嘗試送出一次 ID 100，並回覆 Ping。若 CAN 啟動失敗且無法提供診斷，退回 `Board_Fatal`。
+3. [Hand_TryStopMotors](My_Hand/hand_xm430.c) 在運轉中優先群寫 0 mA，逐軸讀回 Goal Current。核對 `stop.zeroCurrentMask`。寫入或確認失敗時嘗試整組 Torque Disable。尚未完成扭矩啟用後的回授或遇到硬體 Alert 時，直接走停扭矩流程，另查 `stop.torqueOffMask`。通訊失效可能使兩者都無法完成。
 4. [hand_policy.h](My_Hand/hand_policy.h) 目前允許 Idle、位控及力控在符合條件時略過 CRC 錯誤。上一輪任一軸的命令絕對值超過 500 mA 就不允許略過。連續容許 2 次，但兩次略過後的正常更新間隔約為 5.1 ms，會受到 4.3 ms 的回授與輸出時限限制。這組參數尚未上板驗證。首次驗收先用 `HAND_DXL_MODE_MASK=0`，後續步驟見 [XM430 故障驗證](tests/XM430_faults.md)。
 
-先看 `hand_control.status` 的 `state` 和 `errorCode`，再查 `warningFlags` 與 `stopFlags`。`warningFlags` 的 bit 0～6 累積整手警告，bit 7 在手指命令與控制運算後更新，無須送 Ping。bit 7 為 1 時，展開各指的 `controller.warning_code[j]` 查原因。PA0 首次按下只設定 `HAND_WARN_BUTTON`，清除警告不會重設按鍵紀錄。
+先看 `hand_control.status` 的 `state` 和 `errorCode`，再查 `warningFlags` 與 `stopFlags`。`warningFlags` 的 bit 0～5 累積整手警告，bit 6 保留，bit 7 在手指命令與控制運算後更新，無須送 Ping。bit 7 為 1 時，展開各指的 `controller.warning_code[j]` 查原因。
+
+**PA0 外部急停**　[急停開關](#pa0-急停開關)啟用時，開機、正常控制或通訊復原時按下 K1，若尚無已鎖定的故障，前景會鎖定 `HAND_FAULT_BUTTON`，經標準流程進入 `HALTED`。CAN ID 100／101 的 B1～2 為 `01 06`（`HAND_ERROR_BUTTON = 0x0601`），B5 為 `00`，B6～7 回報實際停機結果。放開按鈕或清警告都無法恢復運作。確認機構可安全重新啟動後，放開按鈕並人工 Reset。
+
+此功能依賴前景執行與馬達通訊。九軸零目標確認成功時仍保留扭矩使能，請另備獨立斷能手段。詳見[按鈕處理流程](Hand_fault_handling.md#pa0-外部急停)及[實機驗收](tests/XM430_faults.md#pa0-外部急停驗收)。
 
 ### Keil Watch 與變數歸屬
 

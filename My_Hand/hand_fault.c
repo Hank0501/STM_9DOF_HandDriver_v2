@@ -31,6 +31,7 @@ static HandErrorCode error_code(HandFaultSource source, DXL_Result result)
     case HAND_FAULT_CAN_START: return HAND_ERROR_CAN_START;
     case HAND_FAULT_CAN_BUS_OFF: return HAND_ERROR_CAN_BUS_OFF;
     case HAND_FAULT_TIMER: return HAND_ERROR_TIMER;
+    case HAND_FAULT_BUTTON: return HAND_ERROR_BUTTON;
     default: return HAND_ERROR_CONTROL_INVALID;
     }
 }
@@ -228,6 +229,8 @@ bool Hand_RecordFeedback(HandControlContext *h, uint32_t now)
 
 bool Hand_CheckAndLatchFaults(HandControlContext *h)
 {
+    if (h->buttonPressed && h->buttonPressed())
+        Hand_Fail(h, HAND_FAULT_BUTTON, DXL_OK);
     HandFaultSource pending = h->pendingIrqFault;
     if (pending != HAND_FAULT_NONE)
         Hand_Fail(h, pending, DXL_OK);

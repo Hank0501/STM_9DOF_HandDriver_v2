@@ -26,6 +26,13 @@ def run():
                      "-DHAND_DXL_MAX_CONSECUTIVE_ERRORS=2", "-DHAND_DXL_MAX_STALE_US=4300",
                      "-DHAND_DXL_ALLOW_TIMEOUT=0"]
         cases = [
+            ("app", ["-DTEST_BUTTON_MONITOR", "-DAPP_BUTTON_ESTOP_ENABLE=0"]),
+            ("app", ["-DTEST_BUTTON_BOOT"]),
+            ("app", ["-DTEST_BUTTON_WAIT=500"]),
+            ("app", ["-DTEST_BUTTON_ENABLE"]),
+            ("app", ["-DTEST_BUTTON_WAIT=100"]),
+            ("app", ["-DTEST_BUTTON_RUNNING"]),
+            ("app", ["-DTEST_BUTTON_DEGRADED", *idle]),
             ("control", []), ("app", []),
             ("app", ["-DTEST_FIRST_CRC", "-DHAND_DXL_MODE_MASK=0"]),
             ("app", ["-DTEST_CRC_RECOVERY", *idle]),

@@ -14,6 +14,8 @@ static float goals[9];
 static unsigned computes, quietCalls, slowCompute;
 static bool busyWire, interruptCompute, badGoal, canFault;
 
+static bool pressed_during_compute(void) { return computes != 0; }
+
 static void check_current(const uint8_t *tx, uint16_t size)
 {
     if (!computes || readDone || size != 41 || dxl_u16(tx + 13) != 0xfffe)
@@ -193,6 +195,16 @@ int main(void)
     CHECK(stop(HAND_ERROR_CAN_TX) && zeroRetries == 1 && stops == 1 && hand.stop.fallbackUsed);
     CHECK(hand.stop.zeroCurrentMask == 63 && hand.stop.torqueOffMask == 511 && !f.orderingFault);
     CHECK(hand.status.errorCode == HAND_ERROR_CAN_TX && hand.status.stopFlags == 0x17ff);
+
+    CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand));
+    hand.buttonPressed = pressed_during_compute;
+    ignoreZero = 7;
+    goalRaw[7] = 123;
+    CHECK(!cycle(1) && computes == 1 && !writes && hand.status.state == HAND_STATE_STOPPING);
+    CHECK(hand.fault.source == HAND_FAULT_BUTTON && hand.status.dxlDetail == HAND_DETAIL_NONE);
+    Hand_Fail(&hand, HAND_FAULT_CAN_RX, DXL_OK);
+    CHECK(stop(HAND_ERROR_BUTTON) && hand.stop.fallbackUsed && hand.status.stopFlags == 0x17ff);
+    CHECK(zeroWrites == 1 && stops == 1 && !f.orderingFault);
 
     CHECK(setup() && Hand_Prepare(&hand, true) && Hand_Enable(&hand) && Hand_ReadInitialFeedback(&hand));
     failGoalRead = 2;

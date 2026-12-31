@@ -19,11 +19,12 @@ typedef enum {
     HAND_FAULT_CAN_TX,
     HAND_FAULT_CAN_START,
     HAND_FAULT_CAN_BUS_OFF,
-    HAND_FAULT_TIMER
+    HAND_FAULT_TIMER,
+    HAND_FAULT_BUTTON
 } HandFaultSource;
 
 /* The first fatal error and the last DXL transaction at that instant.
- * A CAN or finger failure can have dxlResult == DXL_OK. */
+ * Non-DXL faults such as an external stop can have dxlResult == DXL_OK. */
 typedef struct {
     HandFaultSource source;
     DXL_Result dxlResult;

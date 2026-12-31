@@ -193,12 +193,23 @@ bool Board_StartTimers(uint32_t controlPeriodUs)
 
 bool Board_ButtonPressed(void)
 {
-  return exc_btn_isPressed || HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET;
+  /* A button held across reset may have no rising edge after GPIO init. */
+  if (HAL_GPIO_ReadPin(K1_GPIO_Port, K1_Pin) == GPIO_PIN_SET)
+    exc_btn_isPressed = true;
+  return exc_btn_isPressed;
 }
 
-void Board_DelayMs(uint32_t ms)
+void Board_WaitStartupMs(uint32_t ms)
 {
-  HAL_Delay(ms);
+  if (!APP_BUTTON_ESTOP_ENABLE) {
+    HAL_Delay(ms);
+    return;
+  }
+  /* Preserve HAL_Delay's minimum wait, but yield early on a latched stop. */
+  uint32_t start = HAL_GetTick();
+  uint32_t wait = ms + (uint32_t)HAL_GetTickFreq();
+  while (HAL_GetTick() - start < wait && !Board_ButtonPressed()) {
+  }
 }
 
 /* CAN1 filter, FIFO0 notifications and transmit mailboxes. */
@@ -332,7 +343,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *tim)
 
 void HAL_GPIO_EXTI_Callback(uint16_t pin)
 {
-  if (pin == GPIO_PIN_0)
+  if (pin == K1_Pin)
     exc_btn_isPressed = true;
 }
 

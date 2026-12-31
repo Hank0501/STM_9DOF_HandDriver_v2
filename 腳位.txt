@@ -13,4 +13,4 @@ CAN1
     CAN1_RX : PD0
 
 EXT button
-    PA0_wake up
+    PA0_wake up (K1, pull-down, rising edge / high level, APP_BUTTON_ESTOP_ENABLE=1 by default, HAND_ERROR_BUTTON 0x0601)

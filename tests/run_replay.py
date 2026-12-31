@@ -115,10 +115,13 @@ def run():
                                ['-I' + str(fake), '-Werror']))
         # Rename only the firmware entry point. Link the actual board services and
         # callbacks in main.c against test stubs without running CubeMX startup.
-        board = build / 'main_board.o'
-        subprocess.run([cc, *flags, '-Werror', '-Dmain=firmware_main', '-c', 'Core/Src/main.c',
-                        '-o', board], cwd=ROOT, check=True)
-        execute(compile_target('can', ['My_CANBus/my_canbus.c', board, 'tests/test_can.c', '-Werror']))
+        for config in ([], ['-DAPP_BUTTON_ESTOP_ENABLE=0']):
+            print('Board test:', ' '.join(config) or 'default')
+            board = build / 'main_board.o'
+            subprocess.run([cc, *flags, *config, '-Werror', '-Dmain=firmware_main', '-c',
+                            'Core/Src/main.c', '-o', board], cwd=ROOT, check=True)
+            execute(compile_target('can', ['My_CANBus/my_canbus.c', board, 'tests/test_can.c'],
+                                   [*config, '-Werror']))
 
 
 if __name__ == '__main__':

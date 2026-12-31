@@ -21,15 +21,15 @@ python -B ../Lib/XM430_STM_Library/tests/run_arm.py
 |---|---|
 | [run_replay.py](run_replay.py) 的 firmware C link | 核對 Keil 兩份工程清單、重複來源與遺漏模組。使用實際 HAL 與庫交叉編譯並連結清單中的 C 檔。檢查 6 個 HAL callback 和 29 個全域 Watch 物件，另用編譯器核對 Keil Watch 中的 `hand_control` 成員路徑。CAN 分派、編解碼及回報計時另用 `My_App`、`My_Hand`、`My_CANBus` 三個目錄進行語法檢查。通用 CAN 佇列、單指與兩個生成器各自脫離板級 HAL 編譯。未組譯 Keil 啟動檔，產物僅供連結檢查 |
 | [test_replay.c](test_replay.c) | 使用實際控制器、模擬九軸回饋和 CAN 命令，覆蓋 RX 0～15、TX 100～105、訂閱時點、位控、力控、混合模式、軌跡啟停、無效首點、反向背隙、最大停滯量與佇列滿。逐 byte 檢查 ID 100、101、102 的 8 bytes，另測未綁定狀態時的 Ping 回覆、256 個無號編碼、半格四捨五入與上下限。`check_report_controls` 覆蓋 10/20 Hz 混合訂閱、遮罩切換、重新訂閱、到期順序及 TX 佇列滿時的逐幀計數。另驗證丟幀只告警、清警告保留統計、計數飽和與重新初始化歸零。`check_finger_tuning` 重排手指，檢查各指的參數綁定、模式切換保留手調增益及重新初始化恢復預設值 |
-| [test_can.c](test_can.c) | 使用實際 [main.c](../Core/Src/main.c)，僅在測試編譯時將韌體入口重新命名。以 RAM 模擬計時器，檢查六個 callback、TIM6 排程起點、UART 事件、PA0、Filter Bank、每次 IRQ 上限、標準資料框、丟棄延伸及遠端框、故障輪詢與 UART 安靜取樣、TX Header、FIFO 溢位、RX 佇列滿與硬體讀取失敗三種明細及停用 RX 通知 |
+| [test_can.c](test_can.c) | 使用實際 [main.c](../Core/Src/main.c)，僅在測試編譯時將韌體入口重新命名。以 RAM 模擬計時器，檢查六個 callback、TIM6 排程起點、UART 事件、PA0 上升沿與高電位鎖存、開機等待提前結束及毫秒計時回捲、Filter Bank、每次 IRQ 上限、標準資料框、丟棄延伸及遠端框、故障輪詢與 UART 安靜取樣、TX Header、FIFO 溢位、RX 佇列滿與硬體讀取失敗三種明細及停用 RX 通知 |
 | [run_phase5.py](run_phase5.py) 的 [test_control.c](test_control.c) | 使用實際排程、回饋及 DXL 通訊，替代計算函式注入 CRC、逾時、Alert、UART、漏拍、無效電流與 CAN 錯誤。涵蓋 Standard、Fast、混合韌體、未知型號、部分失聯、首次故障、對外錯誤碼與停扭矩確認。另測 `Finger_UpdateJoint` 的首次回授、一般差分、低通濾波與 ESO 初值 |
-| [test_app.c](test_app.c) | 實作 [app_port.h](../My_App/app_port.h) 的板級服務，透過 App 事件與九顆模擬馬達執行實際 App，檢查開機順序、`app_can` 與 `hand_control` 的指標綁定、`finger_report` 計數、控制優先、每次 RX 4 筆與 TX 3 筆上限、傳送中插入 TIM6、TIM7 訂閱、按鍵紀錄、`app_can.health` 的七個欄位、CAN TX 失敗到停機的順序 |
+| [test_app.c](test_app.c) | 實作 [app_port.h](../My_App/app_port.h) 的板級服務，透過 App 事件與九顆模擬馬達執行實際 App，檢查開機順序、`app_can` 與 `hand_control` 的指標綁定、`finger_report` 計數、控制優先、每次 RX 4 筆與 TX 3 筆上限、傳送中插入 TIM6、TIM7 訂閱、PA0 外部急停、`app_can.health` 的七個欄位、CAN TX 失敗到停機的順序 |
 | [test_recovery.c](test_recovery.c) 與 `test_app.c` 額外組態 | 實際 DXL 交易加故障注入。驗證 CRC、Timeout、連續次數、滑動窗口、計時回捲、晚到資料、DMA 停收失敗、恢復速度、零電流與備援、開機失敗、故障 Ping。另驗證無效模式和力投影失敗時保留手指索引、停止輸出且首次故障不被覆寫。各組態的驗收條件見下表 |
 | 庫的 run_arm.py | 執行原庫提供的 protocol、port、objects、bus、feedback、xm430、recovery、capacity 八組測試 |
 
 ### 容錯測試組態
 
-[run_phase5.py](run_phase5.py) 共執行 13 組。一般控制、App、開機故障、CAN TX 壓力、Bus-off 與三組 CAN RX 故障使用標頭的通訊參數。其餘 5 組在下表指定測試條件。修改 [hand_policy.h](../My_Hand/hand_policy.h) 後，腳本中的固定覆寫值會繼續生效。若要驗證新的板上參數，需同步檢查測試組態及預期結果。
+[run_phase5.py](run_phase5.py) 共執行 20 組，其中 6 組測試預設 PA0 急停，1 組測試關閉後的旗標觀察模式。一般控制、App、開機故障、CAN TX 壓力、Bus-off 與三組 CAN RX 故障使用標頭的通訊參數。其餘 5 組在下表指定測試條件。修改 [hand_policy.h](../My_Hand/hand_policy.h) 後，腳本中的固定覆寫值會繼續生效。若要驗證新的板上參數，需同步檢查測試組態及預期結果。
 
 | 案例 | 模式遮罩／電流門檻／連續容許次數 | 檢查重點 |
 |---|---|---|
@@ -40,6 +40,25 @@ python -B ../Lib/XM430_STM_Library/tests/run_arm.py
 | 回授全模式 | 7／500 mA／2 | 上輪 −500 mA 且三指混合模式可略過 CRC，501 mA 超限。未開放接收逾時，無回覆時停機 |
 
 全模式回授案例只提高模擬馬達的 Current Limit 暫存器，讓測試可以發送 501 mA。實機設定維持原狀。測試結果只驗證韌體判斷，500 mA 及維持時間仍需實測。
+
+### PA0 外部急停測試
+
+[run_replay.py](run_replay.py) 以預設值和 `APP_BUTTON_ESTOP_ENABLE=0` 分別編譯實際板級程式及 [test_can.c](test_can.c)。兩者都要鎖存 PA0 上升沿及開機已按住的高電位。預設組態檢查等待可提前中止與計時回捲。關閉組態用 HAL 替身確認兩次延遲依序收到 500、100 ms，等待期間注入中斷後旗標為真，停機請求為假。
+
+[run_phase5.py](run_phase5.py) 的 `TEST_BUTTON_MONITOR` 使用 `APP_BUTTON_ESTOP_ENABLE=0`，從開機持續模擬按住按鈕。前景應持續取樣、正常完成啟用與控制，按鈕不產生警告或錯誤。之後注入 CAN TX 失敗，仍須依標準流程停機並回報 `0x0502`。
+
+預設啟用時，[test_app.c](test_app.c) 在下列情境核對首次故障、停機前的扭矩狀態、LED、ID 100 與 Ping 回覆的完整 8 bytes。放開按鈕、送 ID 15、再按或收到新控制 tick 後，應維持 `HALTED`，不重複停機或執行馬達交易。
+
+| 測試組態 | 觸發點與預期結果 |
+|---|---|
+| `TEST_BUTTON_BOOT` | 開機已按住。跳過正常探測與啟用，走停機辨識及關扭矩流程。 |
+| `TEST_BUTTON_WAIT=500` | 啟用前等待期間，無軸啟用。 |
+| `TEST_BUTTON_ENABLE` | 前三軸已啟用，停止啟用後六軸。 |
+| `TEST_BUTTON_WAIT=100` | 九軸已啟用，略過啟用後回授，直接關扭矩。 |
+| `TEST_BUTTON_RUNNING` | 同時有控制 tick 和 Ping，優先停機，九軸確認零目標。 |
+| `TEST_BUTTON_DEGRADED` | 沿用 App Idle 組態，先完成一次正常輸出，再注入 CRC。等待復原時按下，保留 CRC 警告，主碼為 `0x0601`。 |
+
+[test_control.c](test_control.c) 另在運算期間觸發按鈕，確認本輪不寫正常電流。模擬第七軸拒絕歸零後，應改為關扭矩並讀回 `stopFlags = 0x17FF`，後續 CAN 故障不能改寫按鈕主碼。
 
 ### 架構調整與驗證紀錄
 
@@ -102,7 +121,7 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 
 ## 啟動與上板條件
 
-正式韌體開機會設定馬達並自動啟用扭矩。先固定機構、移除負載，準備獨立停機手段。原本 PA0 按鍵仍只記錄狀態。通訊失效時馬達可能保持前次輸出，停扭矩也可能使負載掉落。
+正式韌體開機會設定馬達並自動啟用扭矩。先固定機構、移除負載，準備獨立停機手段。預設 PA0 觸發[韌體急停](XM430_faults.md#pa0-外部急停驗收)。通訊失效時馬達可能保持前次輸出，停扭矩也可能使負載掉落。
 
 1. 第一次上板先用 `HAND_DXL_MODE_MASK=0` 完整重建。移除覆寫會回到全模式、500 mA、連續 2 次的組態。確認 TIM2 持續以 1 MHz 計數，TIM6 為 1,700 µs，CAN1 為 100 kbit/s，Keil 的堆疊保留 4 KiB。重新生成 CubeMX 後核對庫路徑與新增的來源檔。
 2. `Hand_Prepare` 在共用的 250 ms 期限內逐顆 Ping 並讀取設定，確認型號為 XM430-W350 或 W210、Status Return Level 為 1 或 2。預設全數支援 Fast 才選 Fast，否則選 Standard。寫入設定前以選定模式試讀實際的九軸資料。若要量測標準模式，將 [app.c](../My_App/app.c) 的 `HAND_TRY_FAST_SYNC_READ` 設為 `false` 後重建。試讀失敗會鎖定，控制中不會重試或切換模式。
@@ -155,13 +174,13 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 | FIFO0 溢位、RX 佇列滿、硬體讀取失敗 | 三組都停機並送出 `0x0501`，ID 100 的 B5 為 0。`faultDetail` 依序為 1、2、3。 |
 | Bus-off 與 RX 中斷同時待處理 | 前景先鎖定 `0x0503`，`faultDetail` 為 0，`faultEventPending` 保留。 |
 | Mailbox 忙碌、TX 佇列滿 | 無法入列的幀才計入 `txDropCount`。等待期間保留 `txWaitStartUs`，連續 100 ms 沒有進展時停機，明細為 5。 |
-| 一般 TX 提交失敗 | 立即鎖定 `0x0502`，明細為 4。[食指仍有關節警告](test_app.c#L383) 時，`status.warningFlags`、ID 100 與後續停機 Ping 的 B3 都是 `0x80`。故障事件傳送失敗不再重送，後續 Ping 不改變原明細。 |
+| 一般 TX 提交失敗 | 立即鎖定 `0x0502`，明細為 4。[食指仍有關節警告](test_app.c#L478) 時，`status.warningFlags`、ID 100 與後續停機 Ping 的 B3 都是 `0x80`。故障事件傳送失敗不再重送，後續 Ping 不改變原明細。 |
 | DLC 不符，再清除整手警告 | `HAND_WARN_CAN_INVALID` 清除，`invalidFrameCount` 保留。 |
 
 ### LED 測試
 
-- [板級測試](test_can.c#L286) 檢查 `Board_SetRecoveryLed(true)` 只對 PD11 寫一次 SET，呼叫 `Board_SetRecoveryLed(false)` 才寫一次 RESET。停機時對 PD11～PD14 一次寫入 SET。兩者都不能寫到 PD15。
-- [App 復原測試](test_app.c#L306) 檢查進入 `DEGRADED` 時點亮 PD11，等待與連續略過控制時不重寫。匯流排復原後，[寫入第一筆新電流](test_app.c#L35) 時 PD11 仍亮，完成控制回到 `RUNNING` 才熄滅。
+- [板級測試](test_can.c#L323) 檢查 `Board_SetRecoveryLed(true)` 只對 PD11 寫一次 SET，呼叫 `Board_SetRecoveryLed(false)` 才寫一次 RESET。停機時對 PD11～PD14 一次寫入 SET。兩者都不能寫到 PD15。
+- [App 復原測試](test_app.c#L402) 檢查進入 `DEGRADED` 時點亮 PD11，等待與連續略過控制時不重寫。匯流排復原後，[寫入第一筆新電流](test_app.c#L38) 時 PD11 仍亮，完成控制回到 `RUNNING` 才熄滅。
 - 復原失敗轉入停機時，PD11 不會先熄滅。首筆 CRC 直接停機、開機失敗、Bus-off 和停機後重複 Ping 也都只在進入 `HALTED` 時設定一次四燈。
 
 離線測試驗證函式呼叫與 GPIO 寫入，實際電位與亮滅時機見[上板驗收](XM430_faults.md#led-量測)。

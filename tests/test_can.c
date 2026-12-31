@@ -26,6 +26,9 @@ static CAN_FilterTypeDef filter;
 static CAN_TxHeaderTypeDef header;
 static unsigned available, notifications;
 static bool started, failed;
+static uint32_t nowMs, pressMs;
+static unsigned delayCalls;
+extern volatile bool exc_btn_isPressed;
 static uint8_t payload[8];
 static unsigned ledWriteCount;
 static struct {
@@ -78,7 +81,19 @@ void HAL_GPIO_TogglePin(GPIO_TypeDef *port, uint16_t pin)
 GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *port, uint16_t pin)
 {
     if (port != GPIOA || pin != GPIO_PIN_0) failed = true;
-    return GPIO_PIN_RESET;
+    return nowMs == pressMs ? GPIO_PIN_SET : GPIO_PIN_RESET;
+}
+
+HAL_TickFreqTypeDef HAL_GetTickFreq(void) { return HAL_TICK_FREQ_1KHZ; }
+uint32_t HAL_GetTick(void) { return nowMs++; }
+
+void HAL_Delay(uint32_t ms)
+{
+    if (ms != (delayCalls == 0 ? 500u : 100u))
+        failed = true;
+    ++delayCalls;
+    HAL_GPIO_EXTI_Callback(GPIO_PIN_0); /* An edge during the blocking delay. */
+    nowMs += ms;
 }
 
 HAL_StatusTypeDef HAL_TIM_Base_Start(TIM_HandleTypeDef *timer)
@@ -226,10 +241,32 @@ int main(void)
     CHECK(tick == 1823 && !reportTicks);
     HAL_TIM_PeriodElapsedCallback(&htim7);
     CHECK(reportTicks == 1);
+    nowMs = UINT32_MAX - 50;
+    pressMs = 200;
     HAL_GPIO_EXTI_Callback(GPIO_PIN_1);
+    CHECK(!Board_ButtonPressed());
+#if APP_BUTTON_ESTOP_ENABLE
+    Board_WaitStartupMs(100);
+    CHECK(nowMs == 51 && !Board_ButtonPressed());
+    Board_WaitStartupMs(500);
+    CHECK(!delayCalls && nowMs == pressMs && exc_btn_isPressed);
+#else
+    nowMs = 0;
+    Board_WaitStartupMs(500);
+    CHECK(delayCalls == 1 && nowMs == 500 && exc_btn_isPressed);
+    Board_WaitStartupMs(100);
+    CHECK(delayCalls == 2 && nowMs == 600 && !failed && !Board_ButtonStopRequested());
+    exc_btn_isPressed = false;
+    nowMs = pressMs; /* Held at reset, without an EXTI edge. */
+    CHECK(!Board_ButtonStopRequested() && exc_btn_isPressed);
+#endif
+    ++nowMs;
+    CHECK(Board_ButtonPressed()); /* A sampled high stays latched after release. */
+    exc_btn_isPressed = false; /* Simulate reset before the edge-only case. */
     CHECK(!Board_ButtonPressed());
     HAL_GPIO_EXTI_Callback(GPIO_PIN_0);
     CHECK(Board_ButtonPressed());
+    CHECK(Board_ButtonStopRequested() == APP_BUTTON_ESTOP_ENABLE);
 
     UART_HandleTypeDef other = {0};
     HAL_UART_TxCpltCallback(&other);
