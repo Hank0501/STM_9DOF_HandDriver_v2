@@ -20,7 +20,7 @@ static uint32_t lastId;
 static CAN_Frame diagFrame, lastFrame;
 static bool haveFrame, bootFault, diagnosticStarted, busOff, rxOverrun;
 static unsigned quietCalls;
-static unsigned recoveryLedWrites, haltedLedWrites;
+static unsigned recoveryLedWrites, haltedLedWrites, haltedLedPolls;
 static bool recoveryLedOn;
 static unsigned expectedStopStage = 6;
 static uint16_t expectedEnabled = HAND_ALL_AXES;
@@ -169,11 +169,18 @@ void Board_SetRecoveryLed(bool on)
     ++recoveryLedWrites;
 }
 
-void Board_SetHaltedLeds(void)
+void Board_StartHaltedLeds(void)
 {
     if (stage != 7 || hand_control.status.state != HAND_STATE_HALTED || haltedLedWrites)
         f.orderingFault = true;
     ++haltedLedWrites;
+}
+
+void Board_PollHaltedLeds(void)
+{
+    if (hand_control.status.state != HAND_STATE_HALTED || haltedLedWrites != 1)
+        f.orderingFault = true;
+    ++haltedLedPolls;
 }
 
 void Board_Fatal(void)
@@ -210,6 +217,7 @@ static int check_button_stop(uint8_t warnings)
     App_Poll();
     CHECK(sent == 2 && lastId == CANID_PING_RESP && !memcmp(lastFrame.data, expected, 8));
     CHECK(f.txCalls == transactions && haltedLedWrites == 1 && !f.orderingFault);
+    CHECK(haltedLedPolls == 2);
     return 0;
 }
 #endif
@@ -368,6 +376,8 @@ int main(void)
     CHECK(hand_control.status.errorCode == HAND_ERROR_CAN_BUS_OFF && !f.orderingFault);
     CHECK(haltedLedWrites == 1 && !recoveryLedWrites);
     CHECK(health->faultDetail == CAN_DETAIL_NONE && health->faultEventPending);
+    App_Poll();
+    CHECK(haltedLedPolls == 1 && haltedLedWrites == 1 && sent == 5 && !f.orderingFault);
     return 0;
 #elif defined(TEST_CAN_RX_IRQ) || defined(TEST_CAN_RX_OVERRUN)
 #ifdef TEST_CAN_RX_IRQ

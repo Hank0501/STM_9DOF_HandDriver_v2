@@ -38,6 +38,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define STATUS_LED_PINS (GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14)
+#define HALTED_LED_HALF_PERIOD_MS 250u
 
 /* USER CODE END PD */
 
@@ -53,6 +55,7 @@
 DXL_Bus dxl;
 volatile bool servoBound;
 volatile bool exc_btn_isPressed;
+static uint32_t haltedLedLastMs;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -321,10 +324,21 @@ void Board_SetRecoveryLed(bool on)
   HAL_GPIO_WritePin(GPIOD, GPIO_PIN_11, on ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
-void Board_SetHaltedLeds(void)
+void Board_StartHaltedLeds(void)
 {
   /* PD15 on the same port controls the DXL bus direction. */
-  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOD, STATUS_LED_PINS, GPIO_PIN_SET);
+  haltedLedLastMs = HAL_GetTick();
+}
+
+void Board_PollHaltedLeds(void)
+{
+  /* SysTick continues after Board_StopIO(). Never delay diagnostic CAN. */
+  uint32_t now = HAL_GetTick();
+  if (now - haltedLedLastMs >= HALTED_LED_HALF_PERIOD_MS) {
+    haltedLedLastMs = now;
+    HAL_GPIO_TogglePin(GPIOD, STATUS_LED_PINS);
+  }
 }
 
 void Board_Fatal(void)
@@ -407,29 +421,17 @@ void HAL_UART_AbortReceiveCpltCallback(UART_HandleTypeDef *huart)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  // May run before clocks and DMA are initialized. Never wait on CAN or UART here.
   __disable_irq();
+  /* Clock setup can fail before MX_GPIO_Init(). Configure only the LEDs. */
+  __HAL_RCC_GPIOD_CLK_ENABLE();
+  GPIO_InitTypeDef leds = {
+      .Pin = STATUS_LED_PINS, .Mode = GPIO_MODE_OUTPUT_PP,
+      .Pull = GPIO_NOPULL, .Speed = GPIO_SPEED_FREQ_LOW
+  };
+  HAL_GPIO_WritePin(GPIOD, STATUS_LED_PINS, GPIO_PIN_SET);
+  HAL_GPIO_Init(GPIOD, &leds);
   while (1)
   {
-    // HAL_GPIO_TogglePin(GPIOA, LD2_Pin);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_11);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
-
-    for (volatile int i = 0; i < 1000000; i++)
-    {
-    }
-
-    // HAL_GPIO_TogglePin(GPIOA, LD2_Pin);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_11);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
-    HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
-
-    for (volatile int i = 0; i < 1000000; i++)
-    {
-    }
   }
   /* USER CODE END Error_Handler_Debug */
 }

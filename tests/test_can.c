@@ -30,7 +30,7 @@ static uint32_t nowMs, pressMs;
 static unsigned delayCalls;
 extern volatile bool exc_btn_isPressed;
 static uint8_t payload[8];
-static unsigned ledWriteCount;
+static unsigned ledWriteCount, ledToggleCount;
 static struct {
     uint16_t pins;
     GPIO_PinState level;
@@ -71,10 +71,18 @@ void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pins, GPIO_PinState level)
     ++ledWriteCount;
 }
 
-void HAL_GPIO_TogglePin(GPIO_TypeDef *port, uint16_t pin)
+void HAL_GPIO_TogglePin(GPIO_TypeDef *port, uint16_t pins)
+{
+    if (port != GPIOD || pins != (GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14))
+        failed = true;
+    ++ledToggleCount;
+}
+
+void HAL_GPIO_Init(GPIO_TypeDef *port, GPIO_InitTypeDef *config)
 {
     (void)port;
-    (void)pin;
+    (void)config;
+    /* Only the terminal Error_Handler path reconfigures LED outputs. */
     failed = true;
 }
 
@@ -326,9 +334,22 @@ int main(void)
     Board_SetRecoveryLed(false);
     CHECK(ledWriteCount == 2);
     CHECK(ledWrites[1].pins == GPIO_PIN_11 && ledWrites[1].level == GPIO_PIN_RESET);
-    Board_SetHaltedLeds();
+    const unsigned previousDelays = delayCalls;
+    const uint32_t startMs = UINT32_MAX - 100u;
+    nowMs = startMs;
+    Board_StartHaltedLeds();
     CHECK(ledWriteCount == 3 && ledWrites[2].level == GPIO_PIN_SET);
     CHECK(ledWrites[2].pins == (GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14));
+    nowMs = startMs + 249u;
+    Board_PollHaltedLeds();
+    CHECK(!ledToggleCount);
+    Board_PollHaltedLeds(); /* HAL_GetTick increments nowMs after each read. */
+    CHECK(ledToggleCount == 1);
+    nowMs = startMs + 499u;
+    Board_PollHaltedLeds();
+    CHECK(ledToggleCount == 1);
+    Board_PollHaltedLeds();
+    CHECK(ledToggleCount == 2 && ledWriteCount == 3 && delayCalls == previousDelays);
     CHECK(!failed);
     return 0;
 }

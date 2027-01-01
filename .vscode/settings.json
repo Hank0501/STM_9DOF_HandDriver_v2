@@ -11,7 +11,8 @@
         "my_finger.h": "c",
         "math.h": "c",
         "app_port.h": "c",
-        "hand_types.h": "c"
+        "hand_types.h": "c",
+        "fake_servos.h": "c"
     },
     "editor.defaultFormatter": null
 }

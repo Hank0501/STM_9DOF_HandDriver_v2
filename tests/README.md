@@ -179,9 +179,9 @@ Phase 0～5 以相同編譯器和輸入，對重構前後執行逐 byte 比較�
 
 ### LED 測試
 
-- [板級測試](test_can.c#L323) 檢查 `Board_SetRecoveryLed(true)` 只對 PD11 寫一次 SET，呼叫 `Board_SetRecoveryLed(false)` 才寫一次 RESET。停機時對 PD11～PD14 一次寫入 SET。兩者都不能寫到 PD15。
-- [App 復原測試](test_app.c#L402) 檢查進入 `DEGRADED` 時點亮 PD11，等待與連續略過控制時不重寫。匯流排復原後，[寫入第一筆新電流](test_app.c#L38) 時 PD11 仍亮，完成控制回到 `RUNNING` 才熄滅。
-- 復原失敗轉入停機時，PD11 不會先熄滅。首筆 CRC 直接停機、開機失敗、Bus-off 和停機後重複 Ping 也都只在進入 `HALTED` 時設定一次四燈。
+- [板級測試](test_can.c#L330) 檢查 `Board_SetRecoveryLed(true)` 只對 PD11 寫一次 SET，呼叫 `Board_SetRecoveryLed(false)` 才寫一次 RESET。停機時先對 PD11～PD14 寫入 SET，再檢查計時回捲後第 249、250、499、500 ms 的切換次數依序為 0、1、1、2。全程不得寫到 PD15 或呼叫延遲函式。
+- [App 復原測試](test_app.c#L412) 檢查進入 `DEGRADED` 時點亮 PD11，等待與連續略過控制時不重寫。匯流排復原後，[寫入第一筆新電流](test_app.c#L38) 時 PD11 仍亮，完成控制回到 `RUNNING` 才熄滅。
+- 復原失敗轉入停機時，PD11 不會先熄滅。首筆 CRC 直接停機、開機失敗、Bus-off 和停機後重複 Ping 都只在進入 `HALTED` 時啟動一次閃爍。檢查 Bus-off 與處理 Ping 時仍會輪詢燈號。
 
 離線測試驗證函式呼叫與 GPIO 寫入，實際電位與亮滅時機見[上板驗收](XM430_faults.md#led-量測)。
 

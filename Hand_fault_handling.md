@@ -56,11 +56,11 @@
 
 | 燈號 | 觸發時機 | 判讀方式 |
 |---|---|---|
-| 僅 PD11 亮 | [App_Poll()](My_App/app.c#L165) 比較 `Hand_Step()` 前後的 `status.state` | 進入 `DEGRADED` 時呼叫 [Board_SetRecoveryLed(true)](Core/Src/main.c#L319)。等待復原或連續略過控制時持續亮，回到 `RUNNING` 才呼叫 `Board_SetRecoveryLed(false)`。 |
-| 四燈恆亮 | [halt_on_fault()](My_App/app.c#L238) 完成 `Hand_StopOnFault()` | [Board_SetHaltedLeds()](Core/Src/main.c#L324) 先點亮四燈，再處理診斷 CAN。此時已進入 `HALTED`，馬達是否確認停機仍須查 `status.stopFlags`。 |
-| 四燈快閃 | [Error_Handler()](Core/Src/main.c#L407) | 進入無限迴圈並反覆切換四腳。若故障發生在 GPIO 初始化之前，可能看不到閃爍。 |
+| 僅 PD11 亮 | [App_Poll()](My_App/app.c#L165) 比較 `Hand_Step()` 前後的 `status.state` | 進入 `DEGRADED` 時呼叫 [Board_SetRecoveryLed(true)](Core/Src/main.c#L322)。等待復原或連續略過控制時持續亮，回到 `RUNNING` 才呼叫 `Board_SetRecoveryLed(false)`。 |
+| 四燈同步閃爍 | [halt_on_fault()](My_App/app.c#L239) 完成 `Hand_StopOnFault()` | [Board_StartHaltedLeds()](Core/Src/main.c#L327) 先點亮四燈，之後由 [Board_PollHaltedLeds()](Core/Src/main.c#L334) 每 250 ms 切換一次，約 2 Hz。此時已進入 `HALTED`，馬達是否確認停機仍須查 `status.stopFlags`。 |
+| 四燈恆亮 | [Error_Handler()](Core/Src/main.c#L421) | 開啟 GPIOD 時鐘並將四腳設為高電位輸出，隨後停在無限迴圈。 |
 
-**為何不用 `recoveryPending` 控制 PD11？** [匯流排復原成功](My_Hand/hand_fault.c#L162) 就會清除 `recoveryPending`，此時整手仍是 `DEGRADED`。直到新回授、運算、電流寫入與時限檢查都通過，[Hand_Step()](My_Hand/hand_control.c#L127) 才切回 `RUNNING`。若復原失敗而停機，PD11 保持亮，進入 `HALTED` 時其餘三燈一起亮。亮燈時間隨實際復原進度而定，可用[示波器或邏輯分析儀量測](tests/XM430_faults.md#led-量測)。
+**為何不用 `recoveryPending` 控制 PD11？** [匯流排復原成功](My_Hand/hand_fault.c#L162) 就會清除 `recoveryPending`，此時整手仍是 `DEGRADED`。直到新回授、運算、電流寫入與時限檢查都通過，[Hand_Step()](My_Hand/hand_control.c#L127) 才切回 `RUNNING`。若復原失敗而停機，PD11 保持亮，進入 `HALTED` 時其餘三燈一起亮，隨後四燈同步閃爍。PD11 單獨亮起的時間隨實際復原進度而定，可用[示波器或邏輯分析儀量測](tests/XM430_faults.md#led-量測)。
 
 ## 繼續運行
 
@@ -199,11 +199,11 @@
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [App_Init() 初始化](My_App/app.c#L52)             | `Hand_Attach()`、`Hand_Prepare()`、`Hand_Enable()` 或 `Hand_ReadInitialFeedback()` 回傳 `false`。若是板端 CAN 或排程計時器啟動失敗，App 先呼叫 `Hand_Fail()`，再呼叫 `halt_on_fault()`。                                 |
 | [App_Poll() 一般輪詢開頭](My_App/app.c#L150)      | 先用 `Board_CanBusOff()` 檢查 Bus-off（`0x0503`），再用 `Board_CanRxOverrun()` 檢查 RX FIFO 溢位（`0x0501`）。任一成立就呼叫 `Hand_Fail()`。接著 `Hand_CheckAndLatchFaults()` 回傳 `true` 就停機。                       |
-| [App_Poll() 控制週期到期](My_App/app.c#L163)      | `Hand_Step()` 回傳 `HAND_STEP_FATAL` 就停機。若回傳 `HAND_STEP_SKIPPED`，整手維持在 `DEGRADED`，PD11 持續亮到恢復正常控制或轉入四燈恆亮。                                                                                                              |
+| [App_Poll() 控制週期到期](My_App/app.c#L163)      | `Hand_Step()` 回傳 `HAND_STEP_FATAL` 就停機。若回傳 `HAND_STEP_SKIPPED`，整手維持在 `DEGRADED`，PD11 持續亮到恢復正常控制或轉入四燈閃爍。                                                                                                              |
 | [App_Poll() 等待通訊復原](My_App/app.c#L178)      | `Hand_IsControlDue()` 回傳 `false` 且 `dxlComm.recoveryPending == true` 時，呼叫一次 `Hand_MonitorDxlRecovery()`。隨後再查 `Hand_CheckAndLatchFaults()`，回傳 `true` 就在本次輪詢停機。否則直接返回，暫緩一般 CAN 收發。 |
 | [App_Poll() 一般 CAN 收發結尾](My_App/app.c#L205) | `Board_Send()` 提交失敗，或 TX 佇列仍有待送幀且連續 100 ms 未成功提交，會由 `fail_can_tx()` 鎖定 `0x0502`。最後一次 `Hand_CheckAndLatchFaults()` 回傳 `true` 就停機。單次 TX 入列失敗只記警告。                          |
 
-**一般輪詢如何判斷該停機？** 若已是 [`HALTED`](My_App/app.c#L146)，`App_Poll()` 只執行 `service_halted_can()`，不會重複停機。其餘狀態下，[Hand_CheckAndLatchFaults()](My_Hand/hand_fault.c#L230) 依序檢查 PA0（`0x0601`）、`pendingIrqFault`（CAN RX，`0x0501`）和 DXL 的 `uartError`（`0x0206`）。只要 `fault.source != HAND_FAULT_NONE` 就回傳 `true`，包括先前已鎖定的故障。若在 [CAN 回報迴圈](My_App/app.c#L194) 查到故障，會在本次輪詢呼叫 `halt_on_fault()`。
+**一般輪詢如何判斷該停機？** 若已是 [`HALTED`](My_App/app.c#L146)，`App_Poll()` 先更新停機燈號，再執行 `service_halted_can()`，不會重複停機。其餘狀態下，[Hand_CheckAndLatchFaults()](My_Hand/hand_fault.c#L230) 依序檢查 PA0（`0x0601`）、`pendingIrqFault`（CAN RX，`0x0501`）和 DXL 的 `uartError`（`0x0206`）。只要 `fault.source != HAND_FAULT_NONE` 就回傳 `true`，包括先前已鎖定的故障。若在 [CAN 回報迴圈](My_App/app.c#L194) 查到故障，會在本次輪詢呼叫 `halt_on_fault()`。
 
 #### Hand_MonitorDxlRecovery() 觀察什麼，何時會停機？
 
@@ -222,8 +222,8 @@
 [halt_on_fault()](My_App/app.c#L231) 在前景依序完成三件事。
 
 1. **停止正常排程。** [Board_StopIO()](Core/Src/main.c#L278) 停用 TIM6、TIM7 排程中斷與一般 CAN 接收通知，取消待送 Mailbox，保留 DXL 計時與 UART、DMA 中斷。如果先鎖定的故障與 CAN RX／TX 無關，清掉同時到達的 CAN 接收故障明細。
-2. **嘗試停機並記錄確認結果。** [Hand_StopOnFault()](My_Hand/hand_fault.c#L251) 呼叫 [Hand_TryStopMotors()](My_Hand/hand_xm430.c#L286)，依下表更新 `stop`，再由 [stop_flags()](My_Hand/hand_fault.c#L242) 彙整 `status.stopFlags`。最後將 `status.state` 設為 `HALTED`。返回後，App 隨即呼叫 [Board_SetHaltedLeds()](My_App/app.c#L239) 點亮四燈。即使一顆馬達都沒有回覆也會走到這裡。
-3. **準備診斷 CAN。** 若 `app_can.health.started` 為 false，嘗試 [Board_StartDiagnosticCAN()](Core/Src/main.c#L235)。啟動失敗就呼叫 `Board_Fatal()`，[進入 Error_Handler](#進入-error_handler)。若 CAN 已啟動，設定 `app_can.health.faultEventPending = true` 並立即執行一次 `service_halted_can()`。返回主迴圈後，[App_Poll()](My_App/app.c#L144) 看到 `HALTED` 就只執行 `service_halted_can()`。
+2. **嘗試停機並記錄確認結果。** [Hand_StopOnFault()](My_Hand/hand_fault.c#L251) 呼叫 [Hand_TryStopMotors()](My_Hand/hand_xm430.c#L286)，依下表更新 `stop`，再由 [stop_flags()](My_Hand/hand_fault.c#L242) 彙整 `status.stopFlags`。最後將 `status.state` 設為 `HALTED`。返回後，App 隨即呼叫 [Board_StartHaltedLeds()](My_App/app.c#L240) 先點亮四燈並開始計時。即使一顆馬達都沒有回覆也會走到這裡。
+3. **準備診斷 CAN。** 若 `app_can.health.started` 為 false，嘗試 [Board_StartDiagnosticCAN()](Core/Src/main.c#L235)。啟動失敗就呼叫 `Board_Fatal()`，[進入 Error_Handler](#進入-error_handler)。若 CAN 已啟動，設定 `app_can.health.faultEventPending = true` 並立即執行一次 `service_halted_can()`。返回主迴圈後，[App_Poll()](My_App/app.c#L144) 看到 `HALTED` 就先更新停機燈號，再執行 `service_halted_can()`。
 
 **第 2 步如何選擇停機方式？**
 
@@ -258,12 +258,12 @@
 
 ## 進入 Error_Handler
 
-[Error_Handler()](Core/Src/main.c#L407) 直接執行 `__disable_irq()`，在 `while (1)` 中反覆切換 PD11 ～ PD14。它不返回主迴圈，不讀寫馬達，也不執行 `service_halted_can()`。這是 MCU 正在執行的程式位置，`HandRunState` 沒有對應的第六個狀態。
+[Error_Handler()](Core/Src/main.c#L421) 直接執行 `__disable_irq()`，自行啟用 GPIOD 時鐘，將 PD11～PD14 設為高電位輸出並保持恆亮，再進入 `while (1)`。即使尚未執行 `MX_GPIO_Init()`，這條路徑也不依賴 SysTick 或延遲函式。它不返回主迴圈，不讀寫馬達，也不執行 `service_halted_can()`。這是 MCU 正在執行的程式位置，`HandRunState` 沒有對應的第六個狀態。
 
 | 如何進入         | 進入前發生了什麼                                                                                                                                                   | RAM 裡還能查到什麼                                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
 | **直接進入**     | [系統時鐘](Core/Src/main.c#L145)、[CAN 周邊](Core/Src/can.c#L52)、[UART](Core/Src/usart.c#L51) 等初始化失敗，或 [Board_Init()](Core/Src/main.c#L172) 無法啟動 TIM2 | 這些路徑沒有呼叫 `halt_on_fault()`。`state` 可能仍是 `INITIALIZING`，`errorCode` 可能仍為 0。不能據此認定已經停機。     |
-| **先停機再進入** | [halt_on_fault()](My_App/app.c#L238) 已完成 `Hand_StopOnFault()`，但無法啟動診斷 CAN，經 [Board_Fatal()](Core/Src/main.c#L330) 進入                                | `state` 已是 `HALTED`，保留原本的 `fault`、`stop` 和 `status`。診斷 CAN 啟動失敗不會再覆寫首次故障，也不會送出 ID 100。 |
+| **先停機再進入** | [halt_on_fault()](My_App/app.c#L238) 已完成 `Hand_StopOnFault()`，但無法啟動診斷 CAN，經 [Board_Fatal()](Core/Src/main.c#L344) 進入                                | `state` 已是 `HALTED`，保留原本的 `fault`、`stop` 和 `status`。診斷 CAN 啟動失敗不會再覆寫首次故障，也不會送出 ID 100。 |
 
 **如何定位？** 在 `Error_Handler()` 設中斷點，查看呼叫堆疊，先辨認是初始化函式還是 `Board_Fatal()` 呼叫它。若程式停在 [HardFault_Handler()](Core/Src/stm32f4xx_it.c#L89) 等例外處理函式，這些函式有自己的迴圈，也不會自動產生整手故障碼。
 
@@ -581,7 +581,7 @@ ID 15 不會清除 `fault`、`stop`、通訊次數或時限。`HALTED` 期間不
 
 ### 一次 CRC 後恢復控制
 
-以 [App 復原測試](tests/test_app.c#L402) 為例，已成功寫入過電流，三指模式、電流與收發狀態都符合資格。這時收到一筆長度正確但 CRC 錯誤的 Fast 群讀回覆。
+以 [App 復原測試](tests/test_app.c#L412) 為例，已成功寫入過電流，三指模式、電流與收發狀態都符合資格。這時收到一筆長度正確但 CRC 錯誤的 Fast 群讀回覆。
 
 | 時點                     | 這一步看見什麼                                                                                          | 控制與 CAN 的結果                                                                               |
 | ------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |

@@ -36,7 +36,8 @@ void Board_StopIO(void);
 bool Board_BusQuiet(void);
 bool Board_SampleBusQuiet(void);
 void Board_SetRecoveryLed(bool on);
-void Board_SetHaltedLeds(void);
+void Board_StartHaltedLeds(void);
+void Board_PollHaltedLeds(void);
 void Board_Fatal(void);
 
 #endif

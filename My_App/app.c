@@ -144,6 +144,7 @@ static void fail_can_tx(AppCanFaultDetail detail)
 void App_Poll(void)
 {
   if (hand_control.status.state == HAND_STATE_HALTED) {
+    Board_PollHaltedLeds();
     service_halted_can();
     return;
   }
@@ -236,7 +237,7 @@ static void halt_on_fault(void)
   if (hand_control.fault.source != HAND_FAULT_CAN_RX && hand_control.fault.source != HAND_FAULT_CAN_TX)
     health->faultDetail = CAN_DETAIL_NONE;
   Hand_StopOnFault(&hand_control, Board_BusQuiet);
-  Board_SetHaltedLeds();
+  Board_StartHaltedLeds();
   if (!health->started)
     health->started = Board_StartDiagnosticCAN();
   if (!health->started) {
